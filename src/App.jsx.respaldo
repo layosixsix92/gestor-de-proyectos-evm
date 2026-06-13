@@ -1,0 +1,2376 @@
+import React, { useState, useMemo, useRef } from 'react';
+import { 
+  LayoutDashboard, ListTodo, TrendingUp, FileDown, AlertTriangle, ShieldAlert,
+  Briefcase, Plus, Activity, ArrowUpRight, ArrowDownRight,
+  ShieldCheck, Bell, Cloud, ChevronDown, PieChart, 
+  BarChart2, FileText, Settings, Calendar, GitCommit, Trash2, CalendarDays, 
+  X, PlusCircle, MinusCircle, CheckSquare, Wallet, Upload, Printer, Calculator, Layers, Search, Save, FolderOpen
+} from 'lucide-react';
+import { 
+  LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine, Cell, LabelList
+} from 'recharts';
+
+// --- SISTEMA MULTI-PROYECTO (MOCK) ---
+const projectsDB = [
+  { id: 'P001', name: 'Cisterna Subterránea', durationMonths: 4, status: 'En Ejecución' },
+  { id: 'P002', name: 'Muro de Contención', durationMonths: 3, status: 'Planificación' }
+];
+
+// --- ESTRUCTURA BASE DE COSTOS (AC) ---
+const baseAC = { mo: 0, mat: 0, eq: 0, sub: 0, ot: 0 };
+const initialWBS = [];
+
+const formatCurrency = (val) => `${val.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const formatNumber = (val) => val.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('plan');
+  const [activeProject, setActiveProject] = useState(projectsDB[0]);
+  const [items, setItems] = useState(initialWBS);
+  const [dashMonth, setDashMonth] = useState(1);
+  const [execMonth, setExecMonth] = useState(1);
+  const [planMode, setPlanMode] = useState('percent'); 
+  const [editingItem, setEditingItem] = useState(null); 
+  const [modalData, setModalData] = useState({ start: '', end: '', qty: 0, price: 0 });
+  
+  const [projectConfig, setProjectConfig] = useState({
+    name: 'Cisterna Subterránea',
+    client: 'FREMIOT STUDIO 3D',
+    location: 'Lima, Perú',
+    startDate: '2024-05-01',
+    endDate: '2024-08-31'
+  });
+  const [isConfigOpen, setIsConfigOpen] = useState(false);
+
+  const [pausingItem, setPausingItem] = useState(null);
+  const [pauseData, setPauseData] = useState({ reason: '', start: '', end: '', cost: 0, qty: 0 });
+  
+  const [isCalcOpen, setIsCalcOpen] = useState(false);
+  const [calcState, setCalcState] = useState({ display: '0', equation: '', hasResult: false });
+  const [searchAnalisis, setSearchAnalisis] = useState('');
+
+  const [periodLabels, setPeriodLabels] = useState({});
+  const getPeriodLabel = (m) => {
+    if (m === 0) return periodLabels[0] !== undefined ? periodLabels[0] : 'Inicio';
+    return periodLabels[m] !== undefined ? periodLabels[m] : `S${m}`;
+  };
+
+  const projectDays = useMemo(() => {
+    const start = new Date(projectConfig.startDate);
+    const end = new Date(projectConfig.endDate);
+    if (!isNaN(start) && !isNaN(end) && end >= start) {
+        return Math.floor((end - start) / (1000 * 60 * 60 * 24)) + 1;
+    }
+    return 0;
+  }, [projectConfig.startDate, projectConfig.endDate]);
+
+  const [durationMonths, setDurationMonths] = useState(activeProject.durationMonths || 4);
+  const fileInputRef = useRef(null);
+  const backupInputRef = useRef(null);
+
+  // --- LÓGICA DE EXPORTACIÓN A EXCEL NATIVA ---
+  const handleExportExcel = (tableId, filename) => {
+    const table = document.getElementById(tableId);
+    if (!table) {
+      alert('No se encontró la tabla para exportar.');
+      return;
+    }
+    const style = '<style>th, td { border: 1px solid #ccc; padding: 4px; text-align: center; font-family: Arial, sans-serif; font-size: 11px; }</style>';
+    const html = `
+      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+      <head><meta charset="utf-8">${style}</head><body>
+        ${table.outerHTML}
+      </body></html>
+    `;
+    const blob = new Blob([html], { type: 'application/vnd.ms-excel' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${filename}.xls`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // --- LÓGICA DE LA CALCULADORA ---
+  const handleCalcPress = (btn) => {
+    if (btn === 'C') {
+      setCalcState({ display: '0', equation: '', hasResult: false });
+    } else if (btn === '⌫') {
+       if (calcState.hasResult) {
+          setCalcState({ display: '0', equation: '', hasResult: false });
+       } else {
+          setCalcState({ ...calcState, display: calcState.display.length > 1 ? calcState.display.slice(0, -1) : '0' });
+       }
+    } else if (btn === '=') {
+      try {
+        const sanitized = calcState.display.replace(/×/g, '*').replace(/÷/g, '/').replace(/[^0-9+\-*/.()]/g, '');
+        // eslint-disable-next-line no-new-func
+        const result = new Function('return ' + sanitized)();
+        if (result === Infinity || Number.isNaN(result)) throw new Error('Error');
+        const finalResult = Number.isInteger(result) ? result : parseFloat(result.toFixed(4));
+        setCalcState({ display: String(finalResult), equation: calcState.display + ' =', hasResult: true });
+      } catch(e) {
+        setCalcState({ display: 'Error', equation: '', hasResult: true });
+      }
+    } else {
+      if (calcState.hasResult) {
+         if (['+','-','×','÷'].includes(btn)) {
+           setCalcState({ display: calcState.display !== 'Error' ? calcState.display + btn : '0' + btn, equation: '', hasResult: false });
+         } else {
+           setCalcState({ display: btn === '.' ? '0.' : btn, equation: '', hasResult: false });
+         }
+      } else {
+        setCalcState({
+          ...calcState,
+          display: calcState.display === '0' && btn !== '.' && btn !== '÷' && btn !== '×' && btn !== '+' && btn !== '-' ? btn : calcState.display + btn
+        });
+      }
+    }
+  };
+
+  // --- MÉTODOS DE DATOS ---
+  const handlePlanChange = (id, field, value) => {
+    setItems(items.map(item => {
+      if (item.id === id) {
+        if (field === 'desc' || field === 'unit' || field === 'status' || field === 'isIncluded') return { ...item, [field]: value };
+        return { ...item, [field]: parseFloat(value) || 0 };
+      }
+      return item;
+    }));
+  };
+
+  const handleToggleInclude = (id, checked, type) => {
+    if (type === 'item') {
+      handlePlanChange(id, 'isIncluded', checked);
+    } else {
+      setItems(prevItems => prevItems.map(i => {
+        if (i.id === id || i.id.startsWith(id + '.')) {
+          return { ...i, isIncluded: checked };
+        }
+        return i;
+      }));
+    }
+  };
+
+  const handleStatusChange = (item, newStatus) => {
+    if (newStatus === 'En Pausa') {
+      setPausingItem(item);
+      setPauseData({ 
+        reason: item.pauseDetails?.reason || '', 
+        start: item.pauseDetails?.start || projectConfig.startDate, 
+        end: item.pauseDetails?.end || projectConfig.endDate, 
+        cost: item.pauseDetails?.cost || 0, 
+        qty: item.pauseDetails?.qty || 0 
+      });
+    } else {
+      handlePlanChange(item.id, 'status', newStatus);
+    }
+  };
+
+  const handleSavePause = () => {
+    setItems(prevItems => prevItems.map(item => {
+      if (item.id === pausingItem.id) {
+        return {
+          ...item,
+          status: 'En Pausa',
+          pauseDetails: { ...pauseData }
+        };
+      }
+      return item;
+    }));
+    setPausingItem(null);
+  };
+
+  const handleAddWBS = () => {
+    const wbsItems = items.filter(i => i.type === 'wbs');
+    const nextId = wbsItems.length > 0 ? Math.max(...wbsItems.map(i => parseInt(i.id))) + 1 : 1;
+    setItems([...items, { id: String(nextId), type: 'wbs', desc: 'NUEVA PARTIDA PRINCIPAL', unit: '', isIncluded: true }]);
+  };
+
+  const handleAddSubWbs = (parentId) => {
+    const children = items.filter(i => i.id.startsWith(parentId + '.'));
+    const immediateChildrenIds = children.map(i => i.id).filter(id => id.split('.').length === parentId.split('.').length + 1);
+    let nextSub = 1;
+    if (immediateChildrenIds.length > 0) {
+        const subIds = immediateChildrenIds.map(id => parseInt(id.split('.').pop()));
+        nextSub = Math.max(...subIds) + 1;
+    }
+    const nextId = `${parentId}.${nextSub}`;
+    const newItem = { id: nextId, type: 'wbs', desc: 'NUEVO TÍTULO', unit: '', isIncluded: true };
+    const insertIndex = items.findLastIndex(i => i.id.startsWith(parentId));
+    const newItems = [...items];
+    newItems.splice(insertIndex >= 0 ? insertIndex + 1 : items.length, 0, newItem);
+    setItems(newItems);
+  };
+
+  const handleAddSubItem = (parentId) => {
+    const children = items.filter(i => i.type === 'item' && i.id.startsWith(parentId + '.'));
+    let nextSub = 1;
+    if (children.length > 0) {
+      const subIds = children.map(i => parseInt(i.id.split('.')[1]));
+      nextSub = Math.max(...subIds) + 1;
+    }
+    const nextId = `${parentId}.${nextSub}`;
+    const newItem = {
+      id: nextId, type: 'item', desc: 'Nueva Subpartida', unit: 'und', qty: 0, price: 0,
+      startDate: projectConfig.startDate, endDate: projectConfig.endDate,
+      isCPM: false, risk: 'Low', status: 'Pendiente', isIncluded: true
+    };
+    const insertIndex = items.findLastIndex(i => i.id.startsWith(parentId));
+    const newItems = [...items];
+    newItems.splice(insertIndex + 1, 0, newItem);
+    setItems(newItems);
+  };
+
+  const handleDeleteItem = (id) => {
+    setItems(items.filter(i => i.id !== id && !i.id.startsWith(id + '.')));
+  };
+
+  const toggleCPM = (id) => setItems(items.map(i => i.id === id ? {...i, isCPM: !i.isCPM} : i));
+
+  const handleExecChange = (id, month, value) => {
+    const numVal = parseFloat(value) || 0;
+    setItems(items.map(item => {
+      if (item.id === id && item.type === 'item') {
+        let cumPrev = 0;
+        for(let i=1; i<month; i++) cumPrev += (item[`execM${i}`] || 0);
+        if (cumPrev + numVal > item.qty + 0.001) { 
+          alert(`Validación: El metrado acumulado (${(cumPrev + numVal).toFixed(2)}) superaría el Total Base (${item.qty}).`);
+          return item; 
+        }
+        return { ...item, [`execM${month}`]: numVal };
+      }
+      return item;
+    }));
+  };
+
+  const handleAcChange = (id, month, category, value) => {
+    const numVal = parseFloat(value) || 0;
+    setItems(items.map(item => {
+      if (item.id === id && item.type === 'item') {
+        const currentAC = item[`acM${month}`] || {...baseAC};
+        return { ...item, [`acM${month}`]: { ...currentAC, [category]: numVal } };
+      }
+      return item;
+    }));
+  };
+
+  const handleFileUpload = (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const text = e.target.result;
+      const lines = text.split('\n');
+      const newItems = [];
+      let startParsing = false;
+
+      for (let i = 0; i < lines.length; i++) {
+        const row = lines[i].split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(s => s.replace(/(^"|"$)/g, '').replace(/""/g, '"').trim());
+        if (row.length < 2) continue;
+        if (row[0] === 'Ítem' || row[0] === 'Item') { startParsing = true; continue; }
+        if (row[0] === 'PRESUPUESTO BASE') continue; 
+
+        if (startParsing) {
+          const id = row[0];
+          const desc = row[1];
+          const unit = row[2];
+          const qty = parseFloat(row[3]) || 0;
+          const price = parseFloat(row[4]) || 0;
+
+          if (!id || !desc) continue;
+
+          if (/^\d+(\.\d+)*$/.test(id)) {
+            const isWbs = qty === 0 && price === 0;
+            if (isWbs) {
+              newItems.push({ id, type: 'wbs', desc, unit: unit || '', isIncluded: true });
+            } else {
+              newItems.push({
+                id, type: 'item', desc, unit: unit || 'und', qty, price,
+                startDate: projectConfig.startDate, endDate: projectConfig.endDate,
+                isCPM: false, risk: 'Low', status: 'Pendiente', isIncluded: true
+              });
+            }
+          }
+        }
+      }
+      if (newItems.length > 0) {
+        setItems(newItems);
+        alert('¡Presupuesto importado exitosamente!');
+      } else {
+        alert('No se encontraron partidas válidas en el archivo CSV.');
+      }
+    };
+    reader.readAsText(file);
+    event.target.value = null; 
+  };
+
+  const handleExportBackup = () => {
+    const backupData = { projectConfig, durationMonths, items, periodLabels };
+    const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Respaldo_EVM_${projectConfig.name.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportBackup = (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      try {
+        const data = JSON.parse(e.target.result);
+        if (data.items && data.projectConfig) {
+          setProjectConfig(data.projectConfig);
+          if (data.durationMonths) setDurationMonths(data.durationMonths);
+          setItems(data.items);
+          if (data.periodLabels) setPeriodLabels(data.periodLabels);
+          alert('Copia de seguridad restaurada exitosamente.');
+        } else {
+          alert('Formato de archivo no válido.');
+        }
+      } catch (err) {
+        alert('Error al leer la copia de seguridad.');
+      }
+    };
+    reader.readAsText(file);
+    event.target.value = null;
+  };
+
+  const getOverlap = (startStr, endStr, mStartStr, mEndStr) => {
+      const s1 = new Date(startStr + 'T00:00:00').getTime();
+      const e1 = new Date(endStr + 'T00:00:00').getTime();
+      const s2 = new Date(mStartStr + 'T00:00:00').getTime();
+      const e2 = new Date(mEndStr + 'T00:00:00').getTime();
+      const overlapStart = Math.max(s1, s2);
+      const overlapEnd = Math.min(e1, e2);
+      if (overlapStart <= overlapEnd) return Math.floor((overlapEnd - overlapStart) / (1000 * 60 * 60 * 24)) + 1;
+      return 0;
+  };
+
+  const handleSaveAdvanced = () => {
+      if (modalDur <= 0) return alert('La duración debe ser al menos 1 día (Fechas inválidas).');
+      if (modalData.qty < 0 || modalData.price < 0) return alert('No se permiten valores negativos.');
+
+      setItems(prevItems => prevItems.map(item => {
+          if (item.id === editingItem.id) {
+              const updatedItem = {
+                  ...item, startDate: modalData.start, endDate: modalData.end, qty: modalData.qty, price: modalData.price
+              };
+              for (let i = 1; i <= durationMonths; i++) {
+                 const mStart = `2024-${String(4+i).padStart(2, '0')}-01`;
+                 const mEnd = `2024-${String(4+i).padStart(2, '0')}-30`;
+                 updatedItem[`planM${i}`] = getOverlap(modalData.start, modalData.end, mStart, mEnd) * modalDailyQty;
+              }
+              return updatedItem;
+          }
+          return item;
+      }));
+      setEditingItem(null);
+  };
+
+  let modalDur = 0, modalDailyQty = 0, modalDailyCost = 0;
+  if (editingItem && modalData.start && modalData.end) {
+      const sD = new Date(modalData.start + 'T00:00:00');
+      const eD = new Date(modalData.end + 'T00:00:00');
+      if (eD >= sD) {
+          modalDur = Math.floor((eD - sD) / (1000 * 60 * 60 * 24)) + 1;
+          modalDailyQty = modalData.qty / modalDur;
+          modalDailyCost = modalDailyQty * modalData.price;
+      }
+  }
+
+  const getWBSPartial = (wbsId, field = 'total', reportMonth = dashMonth) => {
+    const children = items.filter(i => i.type === 'item' && i.id.startsWith(wbsId + '.') && i.isIncluded !== false);
+    if (field === 'total') return children.reduce((acc, i) => acc + (i.qty * i.price), 0);
+    if (field === 'qty') return children.reduce((acc, i) => acc + i.qty, 0);
+    if (field === 'ev') return children.reduce((acc, i) => {
+      let sum = 0; for(let m=1; m<=reportMonth; m++) sum += (i[`execM${m}`] || 0) * i.price; return acc + sum;
+    }, 0);
+    if (field === 'evMes') return children.reduce((acc, i) => acc + ((i[`execM${reportMonth}`] || 0) * i.price), 0);
+    if (field === 'evPrev') return children.reduce((acc, i) => {
+      let sum = 0; for(let m=1; m<reportMonth; m++) sum += (i[`execM${m}`] || 0) * i.price; return acc + sum;
+    }, 0);
+    if (field === 'ac') return children.reduce((acc, i) => {
+      let sum = 0; 
+      for(let m=1; m<=reportMonth; m++) {
+        const ac = i[`acM${m}`] || {...baseAC};
+        sum += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+      }
+      return acc + sum;
+    }, 0);
+    return 0;
+  };
+
+  const evmData = useMemo(() => {
+    const activeItems = items.filter(i => i.type === 'item' && i.isIncluded !== false);
+    let BAC = activeItems.reduce((acc, item) => acc + (item.qty * item.price), 0);
+    let chartData = [];
+    
+    chartData.push({
+      mes: getPeriodLabel(0), PV: 0, EV: 0, AC: 0, SV: 0, CV: 0,
+      pvPercent: 0, evPercent: 0, acPercent: 0
+    });
+
+    let cumPV = 0, cumEV = 0, cumAC = 0;
+
+    for(let m=1; m<=durationMonths; m++) {
+      let mPV = 0, mEV = 0, mAC = 0;
+      activeItems.forEach(item => {
+        mPV += (item[`planM${m}`] || 0) * item.price;
+        mEV += (item[`execM${m}`] || 0) * item.price;
+        const ac = item[`acM${m}`] || {...baseAC};
+        mAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+      });
+
+      cumPV += mPV; cumEV += mEV; cumAC += mAC;
+      chartData.push({
+        mes: getPeriodLabel(m),
+        PV: cumPV, EV: cumEV, AC: cumAC,
+        SV: cumEV - cumPV, CV: cumEV - cumAC,
+        pvPercent: BAC > 0 ? (cumPV / BAC) * 100 : 0,
+        evPercent: BAC > 0 ? (cumEV / BAC) * 100 : 0,
+        acPercent: BAC > 0 ? (cumAC / BAC) * 100 : 0
+      });
+    }
+
+    const current = chartData[dashMonth] || chartData[0];
+    const SPI = current.PV > 0 ? (current.EV / current.PV) : 1;
+    const CPI = current.AC > 0 ? (current.EV / current.AC) : 1;
+    const elapsedDays = dashMonth * 30;
+    const earnedDays = elapsedDays * SPI;
+    const delayDays = elapsedDays - earnedDays;
+    
+    return { BAC, PV: current?.PV || 0, EV: current?.EV || 0, AC: current?.AC || 0, SV: current?.SV || 0, CV: current?.CV || 0, SPI, CPI, delayDays, execPercent: BAC>0 ? ((current?.EV||0)/BAC)*100 : 0, chartData, EAC: CPI > 0 ? (BAC / CPI) : BAC };
+  }, [items, dashMonth, durationMonths, periodLabels]);
+
+  const displayAnalisisItems = useMemo(() => {
+    return items.filter(item => {
+      if (item.isIncluded === false) return false;
+      if (!searchAnalisis) return true;
+      const searchLower = searchAnalisis.toLowerCase();
+      return item.desc.toLowerCase().includes(searchLower) || item.id.toLowerCase().includes(searchLower);
+    });
+  }, [items, searchAnalisis]);
+
+  const alertItems = useMemo(() => {
+    return items.filter(item => {
+      if (item.type !== 'item' || item.isIncluded === false) return false;
+      let qtyPlan = 0, qtyExec = 0, itemEV = 0, itemAC = 0;
+      for(let m=1; m<=dashMonth; m++) {
+         qtyPlan += (item[`planM${m}`] || 0);
+         qtyExec += (item[`execM${m}`] || 0);
+         itemEV += (item[`execM${m}`] || 0) * item.price;
+         const ac = item[`acM${m}`] || {...baseAC};
+         itemAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+      }
+      const isPaused = item.status === 'En Pausa';
+      const isDelayed = (qtyPlan - qtyExec) > 0.001; 
+      const isLosingMoney = (itemAC - itemEV) > 0.001;
+      const isCPM = item.isCPM;
+      return isCPM || isPaused || isDelayed || isLosingMoney;
+    });
+  }, [items, dashMonth]);
+
+  const analisisKPIs = useMemo(() => {
+    let cNormal = 0, cAtraso = 0, cSobrecosto = 0, cExcelentes = 0, cPausas = 0;
+    items.filter(i => i.type === 'item' && i.isIncluded !== false).forEach(item => {
+       if (item.status === 'En Pausa') { cPausas++; return; }
+       let itemPV=0, itemEV=0, itemAC=0;
+       for(let m=1; m<=dashMonth; m++){
+         itemPV += (item[`planM${m}`] || 0) * item.price;
+         itemEV += (item[`execM${m}`] || 0) * item.price;
+         const ac = item[`acM${m}`] || {...baseAC};
+         itemAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+       }
+       const cv = itemEV - itemAC;
+       const sv = itemEV - itemPV;
+
+       if (cv > 1 && sv > 1) cExcelentes++;
+       else if (cv < -1) cSobrecosto++;
+       else if (sv < -1) cAtraso++;
+       else cNormal++;
+    });
+    return { cNormal, cAtraso, cSobrecosto, cExcelentes, cPausas };
+  }, [items, dashMonth]);
+
+  const pausedItemsList = useMemo(() => {
+    return items.filter(i => i.status === 'En Pausa' && i.pauseDetails && i.isIncluded !== false);
+  }, [items]);
+
+  // --- TOOLTIPS ---
+  const CustomTooltipCurvaS = ({ active, payload, label }) => {
+    if (active && payload && payload.length) {
+      const pv = payload.find(p => p.dataKey === 'pvPercent')?.payload?.PV || 0;
+      const ev = payload.find(p => p.dataKey === 'evPercent')?.payload?.EV || 0;
+      const ac = payload.find(p => p.dataKey === 'acPercent')?.payload?.AC || 0;
+      const cv = ev - ac; 
+      const sv = ev - pv; 
+
+      return (
+        <div className="bg-white p-3 rounded-sm border border-slate-300 min-w-[250px] print:hidden shadow-[0_2px_5px_rgba(0,0,0,0.1)]">
+          <p className="font-bold text-slate-800 mb-2 border-b border-slate-200 pb-1 text-xs uppercase">{label}</p>
+          <div className="space-y-1 text-[11px] font-medium mt-2">
+            <div className="flex justify-between items-center"><span className="text-slate-500">Planificado (PV):</span> <span className="font-bold text-slate-700">S/ {formatCurrency(pv)}</span></div>
+            <div className="flex justify-between items-center"><span className="text-[#005a9e]">Avance Real (EV):</span> <span className="font-bold text-[#005a9e]">S/ {formatCurrency(ev)}</span></div>
+            <div className="flex justify-between items-center"><span className="text-slate-500">Gasto Contable (AC):</span> <span className="font-bold text-slate-600">S/ {formatCurrency(ac)}</span></div>
+          </div>
+          <div className="mt-3 pt-2 border-t border-slate-200 space-y-1.5 text-[10px]">
+            <div className={`p-1.5 rounded-sm font-bold flex justify-between items-center ${cv >= 0 ? "bg-green-50 text-[#137333] border border-green-200" : "bg-red-50 text-[#d32f2f] border border-red-200"}`}>
+              <span>{cv >= 0 ? '▲ AHORRO / GANANCIA' : '▼ PÉRDIDA / SOBRECOSTO'}</span>
+              <span>S/ {formatCurrency(Math.abs(cv))}</span>
+            </div>
+            <div className={`p-1.5 rounded-sm font-bold flex justify-between items-center ${sv >= 0 ? "bg-blue-50 text-[#005a9e] border border-blue-200" : "bg-orange-50 text-[#e65100] border border-orange-200"}`}>
+              <span>{sv >= 0 ? '▲ ADELANTO' : '▼ ATRASO'}</span>
+              <span>S/ {formatCurrency(Math.abs(sv))}</span>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const CustomTooltipComparativa = ({ active, payload, label }) => {
+    if (active && payload && payload.length) {
+      const pv = payload.find(p => p.dataKey === 'PV')?.value || 0;
+      const ev = payload.find(p => p.dataKey === 'EV')?.value || 0;
+      const dif = ev - pv;
+      return (
+        <div className="bg-white p-3 rounded-sm border border-slate-300 min-w-[220px] print:hidden shadow-[0_2px_5px_rgba(0,0,0,0.1)]">
+          <p className="font-bold text-slate-800 mb-2 border-b border-slate-200 pb-1 text-xs uppercase">{label}</p>
+          <div className="space-y-1 text-[11px] font-medium mt-2">
+            <div className="flex justify-between items-center"><span className="text-slate-500">Planificado (PV):</span> <span className="font-bold text-slate-700">S/ {formatCurrency(pv)}</span></div>
+            <div className="flex justify-between items-center"><span className="text-[#005a9e]">Ejecutado (EV):</span> <span className="font-bold text-[#005a9e]">S/ {formatCurrency(ev)}</span></div>
+          </div>
+          <div className={`mt-2 p-1.5 rounded-sm font-bold flex justify-between items-center text-[10px] ${dif >= 0 ? "bg-blue-50 text-[#005a9e] border border-blue-200" : "bg-orange-50 text-[#e65100] border border-orange-200"}`}>
+            <span>{dif >= 0 ? '▲ ADELANTO' : '▼ ATRASO'}</span>
+            <span>S/ {formatCurrency(Math.abs(dif))}</span>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const CustomTooltipDesviacion = ({ active, payload, label }) => {
+    if (active && payload && payload.length) {
+      const sv = payload.find(p => p.dataKey === 'SV')?.value || 0;
+      const cv = payload.find(p => p.dataKey === 'CV')?.value || 0;
+
+      return (
+        <div className="bg-white p-3 rounded-sm border border-slate-300 print:hidden shadow-[0_2px_5px_rgba(0,0,0,0.1)] w-[240px]">
+          <p className="font-bold text-slate-800 mb-2 border-b border-slate-200 pb-1 text-xs uppercase">{label}</p>
+          <div className="space-y-3 text-[11px] mt-2">
+             <div>
+                <p className="text-[10px] text-slate-500 font-bold uppercase">Impacto Costo:</p>
+                <p className={`font-bold text-sm ${cv >= 0 ? "text-green-700" : "text-red-700"}`}>
+                  {cv >= 0 ? `+ S/ ${formatCurrency(cv)}` : `- S/ ${formatCurrency(Math.abs(cv))}`}
+                </p>
+             </div>
+             <div>
+                <p className="text-[10px] text-slate-500 font-bold uppercase">Impacto Tiempo:</p>
+                <p className={`font-bold text-sm ${sv >= 0 ? "text-[#005a9e]" : "text-[#e65100]"}`}>
+                  {sv >= 0 ? `+ S/ ${formatCurrency(sv)}` : `- S/ ${formatCurrency(Math.abs(sv))}`}
+                </p>
+             </div>
+          </div>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const KpiCards = () => (
+    <div className="grid grid-cols-1 md:grid-cols-5 gap-3 shrink-0 no-print mb-4">
+      <div className="bg-white p-3 rounded-sm border border-slate-300 flex flex-col justify-between">
+        <div className="flex items-center space-x-2 text-slate-600 mb-1">
+          <Activity size={14}/>
+          <span className="text-[11px] font-bold uppercase tracking-wider">SPI (Tiempo)</span>
+        </div>
+        <div className="flex items-end space-x-2">
+          <span className="text-xl font-black text-slate-800 leading-none">{evmData.SPI.toFixed(2)}</span>
+          <span className={`px-1.5 py-0.5 rounded-sm text-[9px] font-bold uppercase border ${evmData.SPI >= 1 ? 'bg-green-50 text-green-700 border-green-300' : 'bg-red-50 text-red-700 border-red-300'}`}>
+            {evmData.SPI >= 1 ? 'OK' : 'Crítico'}
+          </span>
+        </div>
+      </div>
+
+      <div className="bg-white p-3 rounded-sm border border-slate-300 flex flex-col justify-between">
+        <div className="flex items-center space-x-2 text-slate-600 mb-1">
+          <ShieldCheck size={14}/>
+          <span className="text-[11px] font-bold uppercase tracking-wider">CPI (Costo)</span>
+        </div>
+        <div className="flex items-end space-x-2">
+          <span className="text-xl font-black text-slate-800 leading-none">{evmData.CPI.toFixed(2)}</span>
+          <span className={`px-1.5 py-0.5 rounded-sm text-[9px] font-bold uppercase border ${evmData.CPI >= 1 ? 'bg-green-50 text-green-700 border-green-300' : 'bg-red-50 text-red-700 border-red-300'}`}>
+            {evmData.CPI >= 1 ? 'Bueno' : 'Crítico'}
+          </span>
+        </div>
+      </div>
+
+      <div className="bg-white p-3 rounded-sm border border-slate-300 flex flex-col justify-between">
+        <div className="flex items-center space-x-2 text-slate-600 mb-1">
+          <AlertTriangle size={14}/>
+          <span className="text-[11px] font-bold uppercase tracking-wider">Desviación Días</span>
+        </div>
+        <div className="flex items-end space-x-2">
+          <span className={`text-xl font-black leading-none ${evmData.delayDays > 0 ? 'text-red-700' : 'text-slate-800'}`}>
+            {evmData.delayDays > 0 ? `-${Math.abs(evmData.delayDays).toFixed(0)} d` : `+${Math.abs(evmData.delayDays).toFixed(0)} d`}
+          </span>
+          <span className={`px-1.5 py-0.5 rounded-sm text-[9px] font-bold uppercase border ${evmData.delayDays <= 0 ? 'bg-blue-50 text-[#005a9e] border-blue-200' : 'bg-red-50 text-red-700 border-red-300'}`}>
+            {evmData.delayDays <= 0 ? 'Adelanto' : 'Atraso'}
+          </span>
+        </div>
+      </div>
+
+      <div className="bg-white p-3 rounded-sm border border-slate-300 flex flex-col justify-between">
+        <div className="flex items-center space-x-2 text-slate-600 mb-1">
+          <CheckSquare size={14}/>
+          <span className="text-[11px] font-bold uppercase tracking-wider">Valor Ganado (EV)</span>
+        </div>
+        <span className="text-lg font-black text-slate-800 leading-none">S/ {formatCurrency(evmData.EV)}</span>
+        <p className="text-[9px] text-slate-500 mt-1 font-semibold">Avance: {evmData.execPercent.toFixed(2)}%</p>
+      </div>
+
+      <div className="bg-white p-3 rounded-sm border border-slate-300 flex flex-col justify-between">
+        <div className="flex items-center space-x-2 text-slate-600 mb-1">
+          <Wallet size={14}/>
+          <span className="text-[11px] font-bold uppercase tracking-wider">Costo Real (AC)</span>
+        </div>
+        <span className="text-lg font-black text-slate-800 leading-none">S/ {formatCurrency(evmData.AC)}</span>
+        <div className="flex items-center mt-1">
+          <div className={`w-1.5 h-1.5 rounded-full mr-1.5 ${evmData.AC > evmData.EV ? 'bg-red-600' : 'bg-green-600'}`}></div>
+          <p className="text-[9px] text-slate-500 font-semibold">{evmData.AC > evmData.EV ? 'Sobrecosto' : 'En Margen'}</p>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex flex-col h-screen bg-[#f0f2f5] text-slate-800 font-sans text-xs antialiased overflow-hidden selection:bg-[#005a9e] selection:text-white">
+      
+      {/* --- TOP NAVIGATION BAR --- */}
+      <header className="bg-[#1a2233] text-white flex flex-col shrink-0 z-30 no-print border-b border-slate-400">
+        <div className="h-10 flex items-center justify-between px-4">
+          <div className="flex items-center space-x-4">
+            <a href="https://wa.me/51946780938?text=Hola,%20deseo%20m%C3%A1s%20informaci%C3%B3n%20sobre%20la%20App%20de%20Control%20EVM" target="_blank" rel="noopener noreferrer" className="flex items-center space-x-1.5 bg-[#25D366] hover:bg-[#20bd5a] text-white px-2.5 py-1 rounded-sm transition-colors shadow-sm no-print cursor-pointer">
+              <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path></svg>
+              <span className="text-[10px] font-bold uppercase tracking-wider">Más info de la App</span>
+            </a>
+            <div className="hidden lg:block h-4 w-px bg-slate-600"></div>
+            
+            <div className="hidden lg:flex items-center space-x-2">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Proyecto:</span>
+              <button 
+                onClick={() => setIsConfigOpen(true)}
+                className="flex items-center space-x-1.5 bg-[#2c3e50] border border-[#34495e] text-white font-medium text-[11px] rounded-sm px-2 py-0.5 hover:bg-[#34495e] transition-colors"
+              >
+                <span>{projectConfig.name}</span>
+                <Settings size={12} className="text-slate-400"/>
+              </button>
+            </div>
+
+            <div className="hidden lg:flex items-center space-x-2 ml-4">
+              <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">Corte EVM:</span>
+              <div className="relative">
+                <select value={dashMonth} onChange={(e) => setDashMonth(Number(e.target.value))} className="appearance-none bg-[#2c3e50] border border-[#34495e] text-white font-bold text-[11px] rounded-sm pl-2 pr-6 py-0.5 focus:outline-none cursor-pointer hover:bg-[#34495e]">
+                  {Array.from({length: durationMonths}, (_, i) => i + 1).map(m => <option key={m} value={m}>{getPeriodLabel(m)}</option>)}
+                </select>
+                <ChevronDown size={12} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"/>
+              </div>
+            </div>
+          </div>
+          
+          <div className="flex items-center space-x-4">
+            <input type="file" accept=".json" ref={backupInputRef} onChange={handleImportBackup} className="hidden" />
+            <button onClick={handleExportBackup} className="text-slate-300 hover:text-white transition-colors flex items-center space-x-1.5 border border-slate-600 px-2 py-0.5 rounded-sm bg-[#2c3e50]" title="Guardar Copia de Seguridad">
+              <Save size={12}/> <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-wider">Guardar</span>
+            </button>
+            <button onClick={() => backupInputRef.current?.click()} className="text-slate-300 hover:text-white transition-colors flex items-center space-x-1.5 border border-slate-600 px-2 py-0.5 rounded-sm bg-[#2c3e50]" title="Cargar Copia de Seguridad">
+              <FolderOpen size={12}/> <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-wider">Cargar</span>
+            </button>
+
+            <button onClick={() => setIsCalcOpen(!isCalcOpen)} className="text-slate-300 hover:text-white transition-colors flex items-center space-x-1.5 border border-slate-600 px-2 py-0.5 rounded-sm bg-[#2c3e50]" title="Abrir Calculadora">
+              <Calculator size={12}/> <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-wider">Calc</span>
+            </button>
+            
+            <button onClick={() => setIsConfigOpen(true)} className="text-slate-300 hover:text-white transition-colors flex items-center space-x-1.5 border border-slate-600 px-2 py-0.5 rounded-sm bg-[#2c3e50]">
+              <Settings size={12}/> <span className="hidden sm:inline text-[10px] font-bold uppercase tracking-wider">Configurar</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Ribbon Menu Técnico */}
+        <nav className="flex items-end px-2 pt-2 space-x-0.5 overflow-x-auto custom-scrollbar bg-[#e2e8f0]">
+          {[
+            { id: 'dashboard', icon: LayoutDashboard, label: 'Dashboard EVM' },
+            { id: 'plan', icon: ListTodo, label: '1. Valorizado Base (PV)' },
+            { id: 'avance', icon: CheckSquare, label: '2. Avance Físico (EV)' },
+            { id: 'gastos', icon: Wallet, label: '3. Gastos Contables (AC)' },
+            { id: 'curve', icon: Activity, label: 'Curva S' },
+            { id: 'msproject', icon: Calendar, label: 'Control Total (P6)' },
+            { id: 'analisis', icon: Search, label: 'Análisis de Partidas' },
+            { id: 'cpm', icon: GitCommit, label: 'Alertas y Control' },
+            { id: 'reports', icon: Layers, label: 'Reporte de Valorización' },
+          ].map(tab => (
+            <button 
+              key={tab.id} onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center space-x-1.5 px-3 py-1.5 transition-all text-[11px] font-semibold whitespace-nowrap border-t border-r border-l ${activeTab === tab.id ? 'bg-white text-[#005a9e] border-slate-300 border-t-[#005a9e] border-t-2 z-10 rounded-t-sm' : 'bg-transparent text-slate-600 border-transparent hover:bg-slate-300 rounded-t-sm'}`}
+            >
+              <tab.icon size={12} className={activeTab === tab.id ? 'text-[#005a9e]' : 'text-slate-500'}/> <span>{tab.label}</span>
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      {/* --- CONTENIDO PRINCIPAL (WORKSPACE) --- */}
+      <main className={`flex-1 overflow-hidden flex flex-col print:block print:max-w-none print:w-[100%] print:p-0 ${activeTab === 'reports' ? 'bg-[#e2e8f0]' : 'p-2 lg:p-3 bg-[#eef0f3]'}`}>
+        <div className="w-full h-full flex flex-col relative print:block">
+
+          {activeTab !== 'reports' && activeTab !== 'analisis' && activeTab !== 'cpm' && activeTab !== 'msproject' && activeTab !== 'dashboard' && <KpiCards />}
+
+          {/* === MÓDULO 1: VALORIZADO BASE === */}
+          {activeTab === 'plan' && (
+          <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+            <div className="p-2 border-b border-slate-300 bg-slate-50 flex flex-col lg:flex-row lg:items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center space-x-4">
+                <div className="flex items-center space-x-1.5">
+                  <ListTodo size={14} className="text-[#005a9e]"/>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Valorizado Base (Línea Base)</h2>
+                </div>
+                <div className="h-4 w-px bg-slate-300 hidden sm:block"></div>
+                <button onClick={() => setIsConfigOpen(true)} className="flex items-center space-x-3 bg-white border border-slate-300 rounded-sm px-3 py-1 text-[10px] text-slate-700 hover:bg-[#e8f0fe] hover:border-[#005a9e] hover:text-[#005a9e] transition-colors shadow-sm group">
+                  <div className="flex items-center">
+                     <span className="font-bold mr-1 text-slate-500 group-hover:text-[#005a9e]">Inicio:</span> 
+                     <span className="font-semibold">{new Date(projectConfig.startDate).toLocaleDateString('es-PE')}</span>
+                  </div>
+                  <div className="w-px h-3 bg-slate-300"></div>
+                  <div className="flex items-center">
+                     <span className="font-bold mr-1 text-slate-500 group-hover:text-[#005a9e]">Fin:</span> 
+                     <span className="font-semibold">{new Date(projectConfig.endDate).toLocaleDateString('es-PE')}</span>
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-end space-x-2">
+                  <div className="flex items-center border border-slate-300 bg-white rounded-sm h-6">
+                    <span className="text-[10px] font-semibold text-slate-600 px-2 border-r border-slate-300 bg-slate-100 h-full flex items-center">Periodos:</span>
+                    <button onClick={() => setDurationMonths(Math.max(1, durationMonths - 1))} className="px-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 h-full flex items-center transition-colors"><MinusCircle size={10}/></button>
+                    <span className="text-[11px] font-bold text-slate-800 w-4 text-center">{durationMonths}</span>
+                    <button onClick={() => setDurationMonths(durationMonths + 1)} className="px-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100 h-full flex items-center transition-colors border-r border-slate-300"><PlusCircle size={10}/></button>
+                  </div>
+                  
+                  <div className="flex items-center border border-slate-300 bg-white rounded-sm h-6">
+                    <button onClick={() => setPlanMode('percent')} className={`px-2 h-full text-[9px] font-bold uppercase transition-colors flex items-center ${planMode === 'percent' ? 'bg-[#e8f0fe] text-[#005a9e]' : 'text-slate-500 hover:bg-slate-100'}`}>% Avance</button>
+                    <div className="w-px h-full bg-slate-300"></div>
+                    <button onClick={() => setPlanMode('qty')} className={`px-2 h-full text-[9px] font-bold uppercase transition-colors flex items-center ${planMode === 'qty' ? 'bg-[#e8f0fe] text-[#005a9e]' : 'text-slate-500 hover:bg-slate-100'}`}>Metrado</button>
+                  </div>
+                  
+                  <button onClick={handleAddWBS} className="flex items-center space-x-1.5 px-2 py-1 border border-[#005a9e] rounded-sm text-[10px] font-semibold text-white bg-[#005a9e] hover:bg-[#004a82] transition-colors">
+                    <Plus size={12}/> <span className="hidden lg:inline">Añadir WBS</span>
+                  </button>
+              </div>
+            </div>
+
+            <div className="overflow-auto flex-1 bg-slate-50 custom-scrollbar relative">
+              <table className="w-full text-left border-collapse min-w-[1200px]">
+                <thead className="sticky top-0 z-20">
+                  <tr className="bg-[#f0f0f0] text-[10px] font-semibold text-slate-700">
+                    <th colSpan="5" className="border border-slate-300 px-2 py-1 text-center bg-[#e1e5eb]">Estructura de Desglose (WBS)</th>
+                    <th colSpan="3" className="border border-slate-300 px-2 py-1 text-center bg-[#e1e5eb]">Presupuesto Base (BAC)</th>
+                    <th colSpan={durationMonths} className="border border-slate-300 px-2 py-1 text-center bg-[#dbe8f9] text-[#005a9e]">Distribución (PV)</th>
+                  </tr>
+                  <tr className="bg-[#f0f0f0] text-[9px] text-slate-600 uppercase font-bold tracking-wider">
+                    <th className="border border-slate-300 px-2 py-1 sticky left-0 z-10 w-20 text-center bg-[#f0f0f0]">WBS</th>
+                    <th className="border border-slate-300 px-2 py-1 text-center w-12" title="Ruta Crítica">CPM</th>
+                    <th className="border border-slate-300 px-2 py-1 min-w-[280px]">Descripción de Partida</th>
+                    <th className="border border-slate-300 px-2 py-1 text-center w-24">Estado</th>
+                    <th className="border border-slate-300 px-2 py-1 text-center w-12">Und</th>
+                    <th className="border border-slate-300 px-2 py-1 text-right w-20">Metrado</th>
+                    <th className="border border-slate-300 px-2 py-1 text-right w-20">P.U. (S/)</th>
+                    <th className="border border-slate-300 px-2 py-1 text-right w-24">Parcial (S/)</th>
+                    {Array.from({length: durationMonths}, (_, i) => i + 1).map(m => (
+                      <th key={m} className="border border-slate-300 px-1 py-1 text-right w-24 bg-[#f8fafc]">
+                        <input 
+                          type="text" 
+                          value={getPeriodLabel(m)} 
+                          onChange={(e) => setPeriodLabels(prev => ({...prev, [m]: e.target.value}))}
+                          className="w-full bg-transparent outline-none text-right font-bold text-slate-600 focus:bg-[#e8f0fe] focus:text-[#005a9e] rounded-sm transition-colors"
+                          title="Clic para renombrar periodo"
+                        />
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+
+                <tbody className="text-[11px] text-slate-800 bg-white">
+                  {items.length === 0 && (
+                    <tr><td colSpan={8 + durationMonths} className="text-center py-8 text-slate-500 font-medium">Vacío. Importe un archivo CSV o añada un WBS manualmente.</td></tr>
+                  )}
+                  {items.map((item) => {
+                    if (item.type === 'wbs') {
+                      const depth = item.id.split('.').length - 1;
+                      const isTopLevel = depth === 0;
+                      const totalQty = getWBSPartial(item.id, 'qty');
+                      const totalCost = getWBSPartial(item.id, 'total');
+
+                      return (
+                        <tr key={item.id} className={`font-bold transition-colors group/wbs ${isTopLevel ? 'bg-[#3a4a5a] text-white' : 'bg-[#e9ecef] text-slate-900'} ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                          <td className={`border px-2 py-1 sticky left-0 z-10 ${isTopLevel ? 'border-[#2c3e50] bg-[#3a4a5a]' : 'border-slate-300 bg-[#e9ecef]'}`}>
+                            <div className="flex items-center justify-center space-x-1.5">
+                              <input type="checkbox" checked={item.isIncluded !== false} onChange={(e) => handleToggleInclude(item.id, e.target.checked, 'wbs')} className="cursor-pointer" title="Incluir en EVM" />
+                              <span>{item.id}</span>
+                            </div>
+                          </td>
+                          <td className={`border px-2 py-1 ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                          <td className={`border px-2 py-1 flex items-center group relative h-full ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`} style={{ paddingLeft: `${Math.max(1, depth * 12)}px` }}>
+                            <ChevronDown size={12} className={`mr-1 shrink-0 ${isTopLevel ? 'text-slate-300' : 'text-slate-500'}`}/> 
+                            <input type="text" value={item.desc} onChange={(e) => handlePlanChange(item.id, 'desc', e.target.value)} className={`w-full bg-transparent outline-none uppercase font-bold focus:bg-white/10 px-1 py-0.5 rounded-sm transition-colors ${isTopLevel ? 'text-white placeholder-slate-400' : 'text-slate-900 placeholder-slate-500'}`} placeholder="TÍTULO" />
+                            <div className="absolute right-1 opacity-0 group-hover/wbs:opacity-100 transition-opacity flex space-x-0.5">
+                              <button onClick={() => handleAddSubWbs(item.id)} className="p-0.5 bg-slate-100 text-slate-700 hover:bg-white rounded border border-slate-300" title="Añadir Sub-Título"><Plus size={10}/></button>
+                              <button onClick={() => handleAddSubItem(item.id)} className="p-0.5 bg-blue-100 text-[#005a9e] hover:bg-blue-200 rounded border border-blue-200" title="Añadir Partida"><ListTodo size={10}/></button>
+                              <button onClick={() => handleDeleteItem(item.id)} className="p-0.5 bg-red-100 text-red-600 hover:bg-red-200 rounded border border-red-200" title="Eliminar"><Trash2 size={10}/></button>
+                            </div>
+                          </td>
+                          <td className={`border px-2 py-1 ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                          <td className={`border px-1 py-1 text-center ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}>
+                              <input type="text" value={item.unit || ''} onChange={(e) => handlePlanChange(item.id, 'unit', e.target.value)} className={`w-full bg-transparent text-center outline-none uppercase text-[9px] px-1 focus:bg-white/10 rounded-sm ${isTopLevel ? 'text-white placeholder-slate-400' : 'text-slate-900 placeholder-slate-400'}`} placeholder="UND" />
+                          </td>
+                          <td className={`border px-2 py-1 text-right ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}>{formatNumber(totalQty)}</td>
+                          <td className={`border px-2 py-1 text-right ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                          <td className={`border px-2 py-1 text-right font-bold ${isTopLevel ? 'border-[#2c3e50] text-slate-100' : 'border-slate-300 text-slate-800'}`}>S/ {formatCurrency(totalCost)}</td>
+                          {Array.from({length: durationMonths}, (_, i) => i + 1).map(m => {
+                            const wbsMesPlan = items.filter(i => i.type === 'item' && i.id.startsWith(item.id+'.') && i.isIncluded !== false).reduce((sum, i) => sum + (i[`planM${m}`]*i.price || 0), 0);
+                            return <td key={m} className={`border px-2 py-1 text-right ${isTopLevel ? 'border-[#2c3e50] text-slate-300' : 'border-slate-300 text-slate-600'}`}>{wbsMesPlan > 0 ? `S/ ${formatCurrency(wbsMesPlan)}` : ''}</td>
+                          })}
+                        </tr>
+                      );
+                    }
+
+                    const depth = item.id.split('.').length - 1;
+                    return (
+                    <tr key={item.id} className={`hover:bg-[#f2f8fc] transition-colors group/item bg-white border-b border-slate-200 ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                      <td className="border border-slate-300 px-2 py-1 font-medium text-slate-500 sticky left-0 bg-white group-hover/item:bg-[#f2f8fc]">
+                        <div className="flex items-center justify-center space-x-1.5">
+                          <input type="checkbox" checked={item.isIncluded !== false} onChange={(e) => handleToggleInclude(item.id, e.target.checked, 'item')} className="cursor-pointer" title="Incluir en EVM" />
+                          <span>{item.id}</span>
+                        </div>
+                      </td>
+                      <td className="border border-slate-300 p-0 text-center relative bg-slate-50 group/cpm">
+                        <button onClick={() => toggleCPM(item.id)} className={`w-full h-full flex items-center justify-center transition-colors ${item.isCPM ? 'text-[#c5221f] bg-[#fce8e6]' : 'text-transparent hover:text-slate-300'}`} title={item.isCPM ? "En Ruta Crítica" : "Añadir a Ruta Crítica"}>
+                           <GitCommit size={14} />
+                        </button>
+                      </td>
+                      <td className="border border-slate-300 px-2 py-1 flex items-center relative h-full" style={{ paddingLeft: `${Math.max(1, depth * 12)}px` }}>
+                        <input type="text" value={item.desc} onChange={(e) => handlePlanChange(item.id, 'desc', e.target.value)} className="w-full bg-transparent outline-none text-slate-800 px-1 py-0.5 focus:bg-[#e8f0fe] focus:ring-1 focus:ring-[#005a9e] rounded-sm" placeholder="Descripción de partida" />
+                        <div className="absolute right-1 opacity-0 group-hover/item:opacity-100 transition-opacity flex space-x-0.5">
+                           <button onClick={() => { setEditingItem(item); setModalData({ start: item.startDate || projectConfig.startDate, end: item.endDate || projectConfig.endDate, qty: item.qty || 0, price: item.price || 0 }); }} className="p-0.5 bg-slate-100 text-[#005a9e] border border-slate-300 hover:bg-slate-200 rounded" title="Programación Avanzada"><CalendarDays size={12}/></button>
+                           <button onClick={() => handleDeleteItem(item.id)} className="p-0.5 bg-slate-100 text-red-500 border border-slate-300 hover:bg-red-50 rounded" title="Eliminar Partida"><Trash2 size={12}/></button>
+                        </div>
+                      </td>
+                      <td className="border border-slate-300 p-0 text-center relative">
+                        <select 
+                           value={item.status || 'Pendiente'} 
+                           onChange={(e) => handleStatusChange(item, e.target.value)}
+                           className={`w-full h-full text-[9px] font-bold uppercase outline-none cursor-pointer appearance-none text-center px-1 ${
+                              item.status === 'En Ejecución' ? 'bg-[#e8f0fe] text-[#005a9e]' :
+                              item.status === 'Completado' ? 'bg-[#e6f4ea] text-[#137333]' :
+                              item.status === 'En Pausa' ? 'bg-[#fce8e6] text-[#c5221f]' :
+                              'bg-transparent text-slate-500 hover:bg-slate-50'
+                           }`}
+                         >
+                            <option value="Pendiente">Pendiente</option>
+                            <option value="En Ejecución">En Ejecución</option>
+                            <option value="En Pausa">En Pausa</option>
+                            <option value="Completado">Completado</option>
+                         </select>
+                      </td>
+                      <td className="border border-slate-300 p-0 text-center">
+                        <input type="text" value={item.unit} onChange={(e) => handlePlanChange(item.id, 'unit', e.target.value)} className="w-full h-full bg-transparent text-center outline-none uppercase text-[10px] focus:bg-[#e8f0fe]" />
+                      </td>
+                      <td className="border border-slate-300 p-0">
+                        <input type="number" step="any" value={item.qty === 0 ? '' : item.qty} onChange={(e) => handlePlanChange(item.id, 'qty', e.target.value)} className="w-full h-full px-2 text-right bg-transparent outline-none font-semibold focus:bg-[#e8f0fe]" placeholder="0.00" />
+                      </td>
+                      <td className="border border-slate-300 p-0">
+                        <input type="number" step="any" value={item.price === 0 ? '' : item.price} onChange={(e) => handlePlanChange(item.id, 'price', e.target.value)} className="w-full h-full px-2 text-right bg-transparent outline-none focus:bg-[#e8f0fe]" placeholder="0.00" />
+                      </td>
+                      <td className="border border-slate-300 px-2 py-1 text-right font-bold bg-slate-50">S/ {formatCurrency(item.qty * item.price)}</td>
+
+                      {Array.from({length: durationMonths}, (_, i) => i + 1).map(m => {
+                         const valPlan = item[`planM${m}`] || 0;
+                         const percent = item.qty > 0 ? (valPlan / item.qty) * 100 : 0;
+                         const displayValue = planMode === 'percent' ? (valPlan === 0 ? '' : parseFloat(percent.toFixed(2))) : (valPlan === 0 ? '' : parseFloat(valPlan.toFixed(2)));
+                         
+                         return (
+                          <td key={m} className="border border-slate-300 p-0 text-right group/cell hover:border-[#005a9e] relative">
+                            <div className="flex flex-col items-end h-full w-full justify-center px-1">
+                              <div className="flex items-center w-full justify-end">
+                                <input type="number" step="any"
+                                  className={`w-full h-full text-right bg-transparent outline-none text-[11px] font-semibold focus:bg-[#e8f0fe] ${valPlan > 0 ? 'text-[#005a9e]' : 'text-slate-400'}`}
+                                  value={displayValue} placeholder=""
+                                  onChange={(e) => {
+                                    const val = parseFloat(e.target.value);
+                                    handlePlanChange(item.id, `planM${m}`, isNaN(val) ? 0 : planMode === 'percent' ? (val / 100) * item.qty : val);
+                                  }} />
+                                {valPlan > 0 && planMode === 'percent' && <span className="text-[9px] text-[#005a9e] ml-0.5">%</span>}
+                              </div>
+                            </div>
+                          </td>
+                         )
+                      })}
+                    </tr>
+                  )})}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          )}
+
+          {/* === MÓDULO 2: AVANCE === */}
+          {activeTab === 'avance' && (
+            <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+              <div className="p-2 border-b border-slate-300 bg-slate-50 flex flex-col lg:flex-row justify-between lg:items-center gap-2 shrink-0">
+                <div className="flex items-center space-x-1.5">
+                  <CheckSquare size={14} className="text-[#005a9e]"/>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Avance Valorizado (Ejecución Física)</h2>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <span className="text-[10px] font-semibold text-slate-600">Periodo de Ingreso:</span>
+                  <div className="flex bg-white border border-slate-300 rounded-sm overflow-hidden">
+                    {Array.from({length: durationMonths}, (_, i) => i + 1).map(m => (
+                      <button key={m} onClick={() => setExecMonth(m)} className={`px-2.5 py-1 text-[10px] font-bold border-r border-slate-200 last:border-none transition-colors ${execMonth === m ? 'bg-[#005a9e] text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{getPeriodLabel(m)}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-auto flex-1 bg-slate-50 custom-scrollbar relative">
+                <table className="w-full text-left border-collapse min-w-[1000px]">
+                  <thead className="sticky top-0 z-20">
+                    <tr className="bg-[#f0f0f0] text-[9px] text-slate-600 uppercase font-bold tracking-wider">
+                      <th className="border border-slate-300 px-2 py-1 sticky left-0 z-10 w-16 text-center bg-[#f0f0f0]">WBS</th>
+                      <th className="border border-slate-300 px-2 py-1 min-w-[250px]">Partida</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center w-12">Und</th>
+                      <th className="border border-slate-300 px-2 py-1 text-right w-24">Metrado Plan</th>
+                      <th className="border border-slate-300 px-2 py-1 text-right w-24">Metrado Acum. Ant.</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-[#e8f0fe] w-32"><span className="text-[#005a9e]">Metrado Actual ({getPeriodLabel(execMonth)})</span></th>
+                      <th className="border border-slate-300 px-2 py-1 text-center w-28">Avance %</th>
+                      <th className="border border-slate-300 px-2 py-1 text-right w-28 bg-[#e6f4ea] text-[#137333]">Valor Ganado (EV)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-[11px] text-slate-800 bg-white">
+                    {items.map(item => {
+                      if (item.type === 'wbs') {
+                        const depth = item.id.split('.').length - 1;
+                        const isTopLevel = depth === 0;
+                        const evMesTotal = items.filter(i => i.type === 'item' && i.id.startsWith(item.id + '.') && i.isIncluded !== false).reduce((sum, i) => sum + ((i[`execM${execMonth}`] || 0) * i.price), 0);
+                        return (
+                          <tr key={item.id} className={`font-bold border-b ${isTopLevel ? 'bg-[#3a4a5a] text-white border-blue-900' : 'bg-slate-200 text-slate-900 border-slate-300'} ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                            <td className={`border px-2 py-1 text-center sticky left-0 z-10 ${isTopLevel ? 'border-[#2c3e50] bg-[#3a4a5a]' : 'border-slate-300 bg-[#e9ecef]'}`}>{item.id}</td>
+                            <td className={`border px-2 py-1 uppercase truncate max-w-[250px] ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`} style={{ paddingLeft: `${Math.max(1, depth * 12)}px` }}>{item.desc}</td>
+                            <td className={`border px-2 py-1 text-center uppercase text-[9px] ${isTopLevel ? 'border-[#2c3e50] text-slate-300' : 'border-slate-300 text-slate-500'}`}>{item.unit || ''}</td>
+                            <td colSpan="4" className={`border ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                            <td className={`border px-2 py-1 text-right font-bold ${isTopLevel ? 'border-[#2c3e50] text-green-300' : 'border-slate-300 text-[#137333]'}`}>S/ {formatCurrency(evMesTotal)}</td>
+                          </tr>
+                        )
+                      }
+
+                      const depth = item.id.split('.').length - 1;
+                      let cumPrev = 0; for(let i=1; i<execMonth; i++) cumPrev += (item[`execM${i}`] || 0);
+                      const currentMonthQty = item[`execM${execMonth}`] || 0;
+                      const totalExec = cumPrev + currentMonthQty;
+                      const percentage = item.qty > 0 ? (totalExec / item.qty) * 100 : 0;
+                      const isComplete = percentage >= 100;
+                      const EVMes = currentMonthQty * item.price;
+
+                      return (
+                      <tr key={item.id} className={`hover:bg-[#f2f8fc] transition-colors border-b border-slate-200 ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                        <td className="border border-slate-300 px-2 py-1 text-center font-medium text-slate-500 sticky left-0 bg-white">{item.id}</td>
+                        <td className="border border-slate-300 px-2 py-1" style={{ paddingLeft: `${depth * 12}px` }}>{item.desc}</td>
+                        <td className="border border-slate-300 px-2 py-1 text-center text-slate-500 uppercase text-[9px]">{item.unit}</td>
+                        <td className="border border-slate-300 px-2 py-1 text-right font-medium">{item.qty}</td>
+                        <td className="border border-slate-300 px-2 py-1 text-right text-slate-400">{cumPrev > 0 ? cumPrev.toFixed(2) : '-'}</td>
+                        
+                        <td className={`border border-slate-300 p-0 ${isComplete && currentMonthQty === 0 ? 'bg-slate-100' : 'bg-[#f4f8ff]'}`}>
+                          <input type="number" step="any"
+                            className={`w-full h-full px-2 text-center text-[11px] font-bold outline-none focus:bg-[#e8f0fe] focus:ring-1 focus:ring-[#005a9e] ${isComplete && currentMonthQty === 0 ? 'text-slate-400 bg-transparent' : 'text-[#005a9e] bg-transparent'}`}
+                            value={currentMonthQty === 0 ? '' : currentMonthQty} placeholder=""
+                            disabled={isComplete && currentMonthQty === 0}
+                            onChange={(e) => handleExecChange(item.id, execMonth, e.target.value)} />
+                        </td>
+
+                        <td className="border border-slate-300 px-2 py-1 text-center">
+                          <div className="flex items-center justify-center space-x-1.5">
+                            <span className={`font-bold text-[9px] w-8 text-right ${isComplete ? 'text-[#137333]' : 'text-slate-600'}`}>{percentage.toFixed(0)}%</span>
+                            <div className="w-12 bg-slate-200 h-1.5 rounded-none border border-slate-300"><div className={`h-full ${isComplete ? 'bg-[#137333]' : 'bg-[#005a9e]'}`} style={{ width: `${Math.min(percentage, 100)}%` }}></div></div>
+                          </div>
+                        </td>
+                        
+                        <td className={`border border-slate-300 px-2 py-1 text-right font-bold ${EVMes > 0 ? 'text-[#137333]' : 'text-slate-400'}`}>
+                          {EVMes > 0 ? `S/ ${formatCurrency(EVMes)}` : '-'}
+                        </td>
+                      </tr>
+                    )})}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* === MÓDULO 3: GASTOS CONTABLES === */}
+          {activeTab === 'gastos' && (
+            <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+              <div className="p-2 border-b border-slate-300 bg-slate-50 flex flex-col lg:flex-row justify-between lg:items-center gap-2 shrink-0">
+                <div className="flex items-center space-x-1.5">
+                  <Wallet size={14} className="text-[#e65100]"/>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Gastos Contables Reales (AC)</h2>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <span className="text-[10px] font-semibold text-slate-600">Periodo de Gasto:</span>
+                  <div className="flex bg-white border border-slate-300 rounded-sm overflow-hidden">
+                    {Array.from({length: durationMonths}, (_, i) => i + 1).map(m => (
+                      <button key={m} onClick={() => setExecMonth(m)} className={`px-2.5 py-1 text-[10px] font-bold border-r border-slate-200 last:border-none transition-colors ${execMonth === m ? 'bg-[#e65100] text-white' : 'text-slate-600 hover:bg-slate-100'}`}>{getPeriodLabel(m)}</button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="overflow-auto flex-1 bg-slate-50 custom-scrollbar relative">
+                <table className="w-full text-left border-collapse min-w-[1200px]">
+                  <thead className="sticky top-0 z-20">
+                    <tr className="bg-[#f0f0f0] text-[9px] text-slate-600 uppercase font-bold tracking-wider">
+                      <th className="border border-slate-300 px-2 py-1 sticky left-0 z-10 w-16 text-center bg-[#f0f0f0]">WBS</th>
+                      <th className="border border-slate-300 px-2 py-1 min-w-[200px]">Partida</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-[#fff4e5] text-[#e65100]">Mano Obra</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-[#fff4e5] text-[#e65100]">Materiales</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-[#fff4e5] text-[#e65100]">Equipos</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-[#fff4e5] text-[#e65100]">Subcontratos</th>
+                      <th className="border border-slate-300 px-2 py-1 text-center bg-[#fff4e5] text-[#e65100]">Otros</th>
+                      <th className="border border-slate-300 px-2 py-1 text-right bg-slate-200 font-bold text-slate-800">Total AC {getPeriodLabel(execMonth)}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-[11px] text-slate-800 bg-white">
+                    {items.map(item => {
+                      if (item.type === 'wbs') {
+                        const depth = item.id.split('.').length - 1;
+                        const isTopLevel = depth === 0;
+                        const acMesTotal = items.filter(i => i.type === 'item' && i.id.startsWith(item.id + '.') && i.isIncluded !== false).reduce((sum, i) => {
+                            const ac = i[`acM${execMonth}`] || {...baseAC};
+                            return sum + ac.mo + ac.mat + ac.eq + ac.sub + ac.ot;
+                        }, 0);
+                        return (
+                          <tr key={item.id} className={`font-bold border-b ${isTopLevel ? 'bg-[#3a4a5a] text-white border-blue-900' : 'bg-slate-200 text-slate-900 border-slate-300'} ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                            <td className={`border px-2 py-1 text-center sticky left-0 z-10 ${isTopLevel ? 'border-[#2c3e50] bg-[#3a4a5a]' : 'border-slate-300 bg-[#e9ecef]'}`}>{item.id}</td>
+                            <td className={`border px-2 py-1 uppercase truncate max-w-[200px] ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`} style={{ paddingLeft: `${Math.max(1, depth * 12)}px` }}>{item.desc}</td>
+                            <td colSpan="5" className={`border ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                            <td className={`border px-2 py-1 text-right font-bold ${isTopLevel ? 'border-[#2c3e50] text-orange-200' : 'border-slate-300 text-[#e65100]'}`}>S/ {formatCurrency(acMesTotal)}</td>
+                          </tr>
+                        )
+                      }
+
+                      const depth = item.id.split('.').length - 1;
+                      const ac = item[`acM${execMonth}`] || {...baseAC};
+                      const totalAC = ac.mo + ac.mat + ac.eq + ac.sub + ac.ot;
+
+                      return (
+                      <tr key={item.id} className={`hover:bg-[#fff9f5] transition-colors border-b border-slate-200 ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                        <td className="border border-slate-300 px-2 py-1 text-center font-medium text-slate-500 sticky left-0 bg-white">{item.id}</td>
+                        <td className="border border-slate-300 px-2 py-1 truncate max-w-[200px]" style={{ paddingLeft: `${depth * 12}px` }}>{item.desc}</td>
+                        
+                        <td className="border border-slate-300 p-0"><input type="number" step="any" value={ac.mo||''} onChange={(e) => handleAcChange(item.id, execMonth, 'mo', e.target.value)} className="w-full h-full text-right px-2 py-1 outline-none bg-transparent focus:bg-[#fff4e5] focus:ring-1 focus:ring-[#e65100]" placeholder="" /></td>
+                        <td className="border border-slate-300 p-0"><input type="number" step="any" value={ac.mat||''} onChange={(e) => handleAcChange(item.id, execMonth, 'mat', e.target.value)} className="w-full h-full text-right px-2 py-1 outline-none bg-transparent focus:bg-[#fff4e5] focus:ring-1 focus:ring-[#e65100]" placeholder="" /></td>
+                        <td className="border border-slate-300 p-0"><input type="number" step="any" value={ac.eq||''} onChange={(e) => handleAcChange(item.id, execMonth, 'eq', e.target.value)} className="w-full h-full text-right px-2 py-1 outline-none bg-transparent focus:bg-[#fff4e5] focus:ring-1 focus:ring-[#e65100]" placeholder="" /></td>
+                        <td className="border border-slate-300 p-0"><input type="number" step="any" value={ac.sub||''} onChange={(e) => handleAcChange(item.id, execMonth, 'sub', e.target.value)} className="w-full h-full text-right px-2 py-1 outline-none bg-transparent focus:bg-[#fff4e5] focus:ring-1 focus:ring-[#e65100]" placeholder="" /></td>
+                        <td className="border border-slate-300 p-0"><input type="number" step="any" value={ac.ot||''} onChange={(e) => handleAcChange(item.id, execMonth, 'ot', e.target.value)} className="w-full h-full text-right px-2 py-1 outline-none bg-transparent focus:bg-[#fff4e5] focus:ring-1 focus:ring-[#e65100]" placeholder="" /></td>
+                        
+                        <td className={`border border-slate-300 px-2 py-1 text-right font-bold bg-slate-50 ${totalAC > 0 ? 'text-[#e65100]' : 'text-slate-400'}`}>
+                          {totalAC > 0 ? `S/ ${formatCurrency(totalAC)}` : '-'}
+                        </td>
+                      </tr>
+                    )})}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* === PESTAÑA: DASHBOARD EVM === */}
+          {activeTab === 'dashboard' && (
+            <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 pb-6">
+              <div className="flex justify-end mb-3 space-x-2 no-print">
+                <button onClick={() => window.print()} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-slate-400 rounded-sm text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors bg-white shadow-sm">
+                  <Printer size={14} className="text-slate-600"/> <span>PDF</span>
+                </button>
+                <button onClick={() => handleExportExcel('table-dashboard', 'Dashboard_EVM')} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-green-600 rounded-sm text-xs font-bold text-green-700 hover:bg-green-50 transition-colors bg-white shadow-sm">
+                  <FileDown size={14}/> <span>Excel</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-in fade-in duration-200">
+                <div className="bg-white p-4 rounded-sm border border-slate-300 flex flex-col lg:col-span-2">
+                  <div className="mb-4 flex justify-between items-center border-b border-slate-200 pb-2">
+                    <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center">
+                      <Activity className="mr-1.5 text-[#005a9e]" size={14}/> Curva S: Avance Físico y Financiero
+                    </h3>
+                  </div>
+                  <div className="flex flex-col h-[400px] w-full">
+                    <div className="flex-1 min-h-[250px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <LineChart data={evmData.chartData} margin={{ top: 20, right: 20, bottom: 0, left: -15 }}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={true} stroke="#e2e8f0" />
+                          <XAxis dataKey="mes" tick={{fontSize: 10, fill: '#475569'}} axisLine={{stroke: '#cbd5e1'}} tickLine={false} />
+                          <YAxis tickFormatter={(val) => `${val.toFixed(0)}%`} tick={{fontSize: 10, fill: '#475569'}} domain={[0, 120]} axisLine={{stroke: '#cbd5e1'}} tickLine={false} />
+                          <Tooltip formatter={(value, name) => [`${value.toFixed(2)}%`, name]} labelStyle={{color: '#1e293b', fontWeight: 'bold'}} contentStyle={{fontSize: '11px', borderRadius: '2px', border: '1px solid #cbd5e1'}} />
+                          <Legend verticalAlign="top" height={30} iconType="square" wrapperStyle={{fontSize: '10px', fontWeight: '600', color: '#334155'}}/>
+                          <ReferenceLine x={getPeriodLabel(dashMonth)} stroke="#cbd5e1" strokeDasharray="5 5" label={{ position: 'top', value: 'Corte Actual', fill: '#64748b', fontSize: 10, fontWeight: 'bold' }} />
+                          <Line type="linear" dataKey="pvPercent" name="Programado" stroke="#5b9bd5" strokeWidth={2} dot={{r: 3, fill: '#5b9bd5'}} activeDot={{r: 5}}>
+                              <LabelList dataKey="pvPercent" position="top" formatter={(v) => v > 0 ? `${v.toFixed(1)}%` : ''} style={{ fontSize: '9px', fill: '#5b9bd5', fontWeight: 'bold' }} offset={8}/>
+                          </Line>
+                          <Line type="linear" dataKey="evPercent" name="Avance Real" stroke="#ed7d31" strokeWidth={2} dot={{r: 3, fill: '#ed7d31'}} activeDot={{r: 5}}>
+                              <LabelList dataKey="evPercent" position="bottom" formatter={(v) => v > 0 ? `${v.toFixed(1)}%` : ''} style={{ fontSize: '9px', fill: '#ed7d31', fontWeight: 'bold' }} offset={8}/>
+                          </Line>
+                          <Line type="linear" dataKey="acPercent" name="Gastos Contable" stroke="#a5a5a5" strokeWidth={2} dot={{r: 3, fill: '#a5a5a5'}} activeDot={{r: 5}}>
+                              <LabelList dataKey="acPercent" position="right" formatter={(v) => v > 0 ? `${v.toFixed(1)}%` : ''} style={{ fontSize: '9px', fill: '#a5a5a5', fontWeight: 'bold' }} offset={8}/>
+                          </Line>
+                        </LineChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="w-full mt-2 overflow-x-auto shrink-0">
+                      <table id="table-dashboard" className="w-full text-[9px] text-center border-collapse border border-slate-300">
+                         <tbody>
+                            <tr className="bg-[#f0f0f0]">
+                               <td className="border border-slate-300 font-bold p-1 w-32 text-slate-700">PERIODOS</td>
+                               {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 font-bold text-slate-700">{d.mes}</td>)}
+                            </tr>
+                            <tr className="bg-white">
+                               <td className="border border-slate-300 text-left p-1 flex items-center font-bold text-slate-700"><div className="w-2 h-2 bg-[#5b9bd5] mr-1.5"></div> Programado</td>
+                               {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 text-slate-600">{d.pvPercent.toFixed(2)}%</td>)}
+                            </tr>
+                            <tr className="bg-white">
+                               <td className="border border-slate-300 text-left p-1 flex items-center font-bold text-slate-700"><div className="w-2 h-2 bg-[#ed7d31] mr-1.5"></div> Avance Real</td>
+                               {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 text-slate-600">{d.evPercent.toFixed(2)}%</td>)}
+                            </tr>
+                            <tr className="bg-white">
+                               <td className="border border-slate-300 text-left p-1 flex items-center font-bold text-slate-700"><div className="w-2 h-2 bg-[#a5a5a5] mr-1.5"></div> Gastos Contable</td>
+                               {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 text-slate-600">{d.acPercent.toFixed(2)}%</td>)}
+                            </tr>
+                         </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Panel de Suspensiones */}
+                {pausedItemsList.length > 0 && (
+                  <div className="bg-white p-4 rounded-sm border border-red-300 flex flex-col lg:col-span-2 shadow-[0_2px_5px_rgba(230,81,0,0.1)]">
+                    <div className="mb-3 border-b border-red-200 pb-2">
+                      <h3 className="text-xs font-bold text-[#c5221f] uppercase tracking-wider flex items-center">
+                        <AlertTriangle className="mr-1.5" size={14}/> Registro de Partidas en Pausa / Suspensión
+                      </h3>
+                    </div>
+                    <div className="overflow-x-auto custom-scrollbar">
+                      <table className="w-full text-left border-collapse text-[10px]">
+                        <thead className="bg-[#fce8e6] text-[#c5221f] font-bold uppercase tracking-wider">
+                          <tr>
+                            <th className="border border-red-200 p-2 text-center w-16">WBS</th>
+                            <th className="border border-red-200 p-2">Partida Afectada</th>
+                            <th className="border border-red-200 p-2">Motivo</th>
+                            <th className="border border-red-200 p-2 text-center w-20">Desde</th>
+                            <th className="border border-red-200 p-2 text-center w-20">Hasta</th>
+                            <th className="border border-red-200 p-2 text-right w-24">Und. Afectadas</th>
+                            <th className="border border-red-200 p-2 text-right w-28">Impacto (S/)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="text-[11px] text-slate-800 bg-white">
+                          {pausedItemsList.map(item => (
+                            <tr key={item.id} className="hover:bg-[#fce8e6]/50 transition-colors">
+                              <td className="border border-red-200 p-1.5 text-center font-bold text-slate-600">{item.id}</td>
+                              <td className="border border-red-200 p-1.5 font-bold">{item.desc}</td>
+                              <td className="border border-red-200 p-1.5 text-[#c5221f]">{item.pauseDetails.reason}</td>
+                              <td className="border border-red-200 p-1.5 text-center text-slate-600">{new Date(item.pauseDetails.start).toLocaleDateString('es-PE')}</td>
+                              <td className="border border-red-200 p-1.5 text-center text-slate-600">{new Date(item.pauseDetails.end).toLocaleDateString('es-PE')}</td>
+                              <td className="border border-red-200 p-1.5 text-right font-bold text-slate-700">{item.pauseDetails.qty} {item.unit}</td>
+                              <td className="border border-red-200 p-1.5 text-right font-black text-[#c5221f]">S/ {formatCurrency(item.pauseDetails.cost)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+                
+                {/* Barras Planificado vs Ejecutado */}
+                <div className="bg-white p-4 rounded-sm border border-slate-300 flex flex-col">
+                  <div className="mb-4 flex justify-between items-center border-b border-slate-200 pb-2">
+                    <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center">
+                      <BarChart2 className="mr-1.5 text-[#005a9e]" size={14}/> Planificado vs Ejecutado Físico
+                    </h3>
+                  </div>
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={evmData.chartData.filter((d, i) => i !== 0)} margin={{ top: 5, right: 10, bottom: 0, left: -15 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis dataKey="mes" tick={{fontSize: 10, fill: '#475569'}} axisLine={{stroke: '#cbd5e1'}} tickLine={false} />
+                        <YAxis tickFormatter={(val) => `S/${val/1000}k`} tick={{fontSize: 10, fill: '#475569'}} axisLine={false} tickLine={false} />
+                        <Tooltip content={<CustomTooltipComparativa />} cursor={{fill: '#f1f5f9'}} />
+                        <Legend verticalAlign="top" height={30} iconType="square" wrapperStyle={{fontSize: '10px', fontWeight: '600'}}/>
+                        <Bar dataKey="PV" name="Planificado (PV)" fill="#5b9bd5" radius={[2, 2, 0, 0]} />
+                        <Bar dataKey="EV" name="Ejecutado (EV)" fill="#ed7d31" radius={[2, 2, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-sm border border-slate-300 flex flex-col">
+                  <div className="mb-4 flex justify-between items-center border-b border-slate-200 pb-2">
+                    <h3 className="text-xs font-bold text-slate-800 uppercase tracking-wider flex items-center">
+                      <TrendingUp className="mr-1.5 text-[#005a9e]" size={14}/> Desviaciones Acumuladas
+                    </h3>
+                  </div>
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={evmData.chartData.filter((d, i) => i !== 0)} margin={{ top: 5, right: 10, bottom: 0, left: -15 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                        <XAxis dataKey="mes" tick={{fontSize: 10, fill: '#475569'}} axisLine={{stroke: '#cbd5e1'}} tickLine={false} />
+                        <YAxis tickFormatter={(val) => `S/${val/1000}k`} tick={{fontSize: 10, fill: '#475569'}} axisLine={false} tickLine={false} />
+                        <Tooltip content={<CustomTooltipDesviacion />} cursor={{fill: '#f1f5f9'}} />
+                        <ReferenceLine y={0} stroke="#94a3b8" />
+                        <Bar dataKey="SV" name="Cronograma (Adelanto/Atraso)" radius={[2, 2, 0, 0]}>
+                          {evmData.chartData.map((entry, index) => (
+                            <Cell key={`cell-sv-${index}`} fill={entry.SV >= 0 ? '#5b9bd5' : '#e65100'} />
+                          ))}
+                        </Bar>
+                        <Bar dataKey="CV" name="Costo (Ahorro/Sobrecosto)" radius={[2, 2, 0, 0]}>
+                          {evmData.chartData.map((entry, index) => (
+                            <Cell key={`cell-cv-${index}`} fill={entry.CV >= 0 ? '#137333' : '#d32f2f'} />
+                          ))}
+                        </Bar>
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* === PESTAÑA: CURVA S PROFESIONAL === */}
+          {activeTab === 'curve' && (
+            <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+              <div className="p-3 border-b border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 shrink-0">
+                <div className="flex items-center space-x-1.5">
+                  <Activity size={14} className="text-[#005a9e]"/>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Curva S: Control Físico Financiero</h2>
+                </div>
+                <div className="flex items-center space-x-2 no-print">
+                   <button onClick={() => window.print()} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-slate-400 rounded-sm text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors bg-white shadow-sm">
+                     <Printer size={14} className="text-slate-600"/> <span>PDF</span>
+                   </button>
+                   <button onClick={() => handleExportExcel('table-curve-detail', 'Curva_S_EVM')} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-green-600 rounded-sm text-xs font-bold text-green-700 hover:bg-green-50 transition-colors bg-white shadow-sm">
+                     <FileDown size={14}/> <span>Excel</span>
+                   </button>
+                </div>
+              </div>
+              
+              <div className="p-4 flex-1 flex flex-col min-h-[500px] overflow-y-auto custom-scrollbar bg-white">
+                <div className="flex flex-col h-[400px] w-full shrink-0">
+                  <div className="flex-1 min-h-[250px]">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={evmData.chartData} margin={{ top: 20, right: 30, bottom: 0, left: -10 }}>
+                        <CartesianGrid strokeDasharray="3 3" vertical={true} stroke="#e2e8f0" />
+                        <XAxis dataKey="mes" tick={{fontSize: 10, fill: '#475569'}} axisLine={{stroke: '#cbd5e1'}} tickLine={false} />
+                        <YAxis tickFormatter={(val) => `${val.toFixed(0)}%`} tick={{fontSize: 10, fill: '#475569'}} domain={[0, 120]} axisLine={{stroke: '#cbd5e1'}} tickLine={false} />
+                        <Tooltip content={<CustomTooltipCurvaS />} cursor={{ stroke: '#cbd5e1', strokeWidth: 1, strokeDasharray: '5 5' }} />
+                        <Legend verticalAlign="top" height={30} iconType="square" wrapperStyle={{fontSize: '10px', fontWeight: '600', color: '#334155'}}/>
+                        <ReferenceLine x={getPeriodLabel(dashMonth)} stroke="#94a3b8" strokeDasharray="5 5" label={{ position: 'top', value: 'Corte Actual', fill: '#64748b', fontSize: 11, fontWeight: 700 }} />
+                        <Line type="linear" dataKey="pvPercent" name="Programado" stroke="#5b9bd5" strokeWidth={2} dot={{r: 3, fill: '#5b9bd5'}}>
+                            <LabelList dataKey="pvPercent" position="top" formatter={(v) => v > 0 ? `${v.toFixed(1)}%` : ''} style={{ fontSize: '9px', fill: '#5b9bd5', fontWeight: 'bold' }} offset={8}/>
+                        </Line>
+                        <Line type="linear" dataKey="evPercent" name="Avance Real" stroke="#ed7d31" strokeWidth={2} dot={{r: 3, fill: '#ed7d31'}}>
+                            <LabelList dataKey="evPercent" position="bottom" formatter={(v) => v > 0 ? `${v.toFixed(1)}%` : ''} style={{ fontSize: '9px', fill: '#ed7d31', fontWeight: 'bold' }} offset={8}/>
+                        </Line>
+                        <Line type="linear" dataKey="acPercent" name="Gastos Contable" stroke="#a5a5a5" strokeWidth={2} dot={{r: 3, fill: '#a5a5a5'}}>
+                            <LabelList dataKey="acPercent" position="right" formatter={(v) => v > 0 ? `${v.toFixed(1)}%` : ''} style={{ fontSize: '9px', fill: '#a5a5a5', fontWeight: 'bold' }} offset={8}/>
+                        </Line>
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                  <div className="w-full mt-2 overflow-x-auto shrink-0 mb-4">
+                    <table className="w-full text-[9px] text-center border-collapse border border-slate-300">
+                       <tbody>
+                          <tr className="bg-[#f0f0f0]">
+                             <td className="border border-slate-300 font-bold p-1 w-32 text-slate-700">PERIODOS</td>
+                             {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 font-bold text-slate-700">{d.mes}</td>)}
+                          </tr>
+                          <tr className="bg-white">
+                             <td className="border border-slate-300 text-left p-1 flex items-center font-bold text-slate-700"><div className="w-2 h-2 bg-[#5b9bd5] mr-1.5"></div> Programado</td>
+                             {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 text-slate-600">{d.pvPercent.toFixed(2)}%</td>)}
+                          </tr>
+                          <tr className="bg-white">
+                             <td className="border border-slate-300 text-left p-1 flex items-center font-bold text-slate-700"><div className="w-2 h-2 bg-[#ed7d31] mr-1.5"></div> Avance Real</td>
+                             {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 text-slate-600">{d.evPercent.toFixed(2)}%</td>)}
+                          </tr>
+                          <tr className="bg-white">
+                             <td className="border border-slate-300 text-left p-1 flex items-center font-bold text-slate-700"><div className="w-2 h-2 bg-[#a5a5a5] mr-1.5"></div> Gastos Contable</td>
+                             {evmData.chartData.map(d => <td key={d.mes} className="border border-slate-300 p-1 text-slate-600">{d.acPercent.toFixed(2)}%</td>)}
+                          </tr>
+                       </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="mt-4 overflow-x-auto shrink-0 border border-slate-300 rounded-sm">
+                   <table id="table-curve-detail" className="w-full text-left border-collapse text-[10px]">
+                      <thead className="bg-[#f0f0f0] text-slate-700 font-bold uppercase tracking-wider">
+                         <tr>
+                           <th className="border border-slate-300 px-2 py-1.5 text-center">Periodo</th>
+                           <th className="border border-slate-300 px-2 py-1.5 text-right">Planificado (PV)</th>
+                           <th className="border border-slate-300 px-2 py-1.5 text-right">Avance Real (EV)</th>
+                           <th className="border border-slate-300 px-2 py-1.5 text-right">Gasto Contable (AC)</th>
+                           <th className="border border-slate-300 px-2 py-1.5 text-right bg-[#e1e5eb]">Margen / Desviación (CV)</th>
+                           <th className="border border-slate-300 px-2 py-1.5 text-center">SPI</th>
+                           <th className="border border-slate-300 px-2 py-1.5 text-center">CPI</th>
+                         </tr>
+                      </thead>
+                      <tbody className="text-slate-800 bg-white">
+                         {evmData.chartData.filter((d, i) => i !== 0).map((d, i) => {
+                           const isFuture = i + 1 > dashMonth;
+                           const dSPI = d.PV > 0 ? (d.EV / d.PV) : 1;
+                           const dCPI = d.AC > 0 ? (d.EV / d.AC) : 1;
+                           return (
+                           <tr key={i} className={`hover:bg-[#f2f8fc] transition-colors ${i + 1 === dashMonth ? 'bg-blue-50/40' : ''}`}>
+                             <td className="border border-slate-300 px-2 py-1.5 text-center font-bold flex items-center justify-center">
+                                {i + 1 === dashMonth && <div className="w-1.5 h-1.5 bg-[#005a9e] mr-1.5"></div>}
+                                {d.mes}
+                             </td>
+                             <td className="border border-slate-300 px-2 py-1.5 text-right font-medium">S/ {formatCurrency(d.PV)}</td>
+                             <td className="border border-slate-300 px-2 py-1.5 text-right text-[#005a9e] font-bold">{isFuture ? '-' : `S/ ${formatCurrency(d.EV)}`}</td>
+                             <td className="border border-slate-300 px-2 py-1.5 text-right text-[#e65100] font-bold">{isFuture ? '-' : `S/ ${formatCurrency(d.AC)}`}</td>
+                             <td className="border border-slate-300 px-2 py-1.5 text-right bg-slate-50 font-bold">
+                                {!isFuture ? (
+                                   <span className={d.CV >= 0 ? 'text-[#137333]' : 'text-[#d32f2f]'}>
+                                      {d.CV >= 0 ? `+ S/ ${formatCurrency(d.CV)}` : `- S/ ${formatCurrency(Math.abs(d.CV))}`}
+                                   </span>
+                                ) : <span className="text-slate-400">-</span>}
+                             </td>
+                             <td className="border border-slate-300 px-2 py-1.5 text-center font-bold">
+                                {!isFuture ? (
+                                   <span className={dSPI >= 1 ? 'text-[#137333]' : 'text-[#d32f2f]'}>{dSPI.toFixed(2)}</span>
+                                ) : <span className="text-slate-400">-</span>}
+                             </td>
+                             <td className="border border-slate-300 px-2 py-1.5 text-center font-bold">
+                                {!isFuture ? (
+                                   <span className={dCPI >= 1 ? 'text-[#137333]' : 'text-[#d32f2f]'}>{dCPI.toFixed(2)}</span>
+                                ) : <span className="text-slate-400">-</span>}
+                             </td>
+                           </tr>
+                         )})}
+                      </tbody>
+                   </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* === PESTAÑA: CONTROL TOTAL (MS PROJECT / P6) === */}
+          {activeTab === 'msproject' && (
+            <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+              <div className="p-3 border-b border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 shrink-0">
+                <div className="flex items-center space-x-1.5">
+                  <Calendar size={14} className="text-[#005a9e]"/>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase tracking-wide">Control Total del Proyecto (Seguimiento EVM)</h2>
+                </div>
+                <div className="flex items-center space-x-2 no-print">
+                  <span className="text-[10px] font-semibold text-slate-600">Corte al Periodo:</span>
+                  <span className="px-2 py-0.5 bg-[#e8f0fe] text-[#005a9e] border border-blue-200 font-bold rounded-sm text-[10px]">{getPeriodLabel(dashMonth)}</span>
+                  <div className="w-px h-4 bg-slate-300 mx-2"></div>
+                  <button onClick={() => window.print()} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-slate-400 rounded-sm text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors bg-white shadow-sm">
+                     <Printer size={14} className="text-slate-600"/> <span>PDF</span>
+                  </button>
+                  <button onClick={() => handleExportExcel('table-msproject', 'Control_Total_P6')} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-green-600 rounded-sm text-xs font-bold text-green-700 hover:bg-green-50 transition-colors bg-white shadow-sm">
+                     <FileDown size={14}/> <span>Excel</span>
+                  </button>
+                </div>
+              </div>
+              
+              <div className="overflow-x-auto flex-1 bg-white custom-scrollbar">
+                <table id="table-msproject" className="w-full text-left border-collapse text-[10px] min-w-[1400px]">
+                  <thead className="sticky top-0 bg-[#f0f0f0] shadow-sm z-10">
+                    <tr className="font-bold text-slate-700 uppercase tracking-wider">
+                      <th className="border border-slate-300 p-2 text-center w-16 bg-[#e1e5eb]">WBS</th>
+                      <th className="border border-slate-300 p-2 min-w-[200px] bg-[#e1e5eb]">Descripción de Partida</th>
+                      <th className="border border-slate-300 p-2 text-center w-16">Inicio</th>
+                      <th className="border border-slate-300 p-2 text-center w-16">Fin</th>
+                      <th className="border border-slate-300 p-2 text-center w-20">Estado</th>
+                      <th className="border border-slate-300 p-2 text-right w-20">PPTO (BAC)</th>
+                      <th className="border border-slate-300 p-2 text-right w-20">Plan (PV)</th>
+                      <th className="border border-slate-300 p-2 text-right w-20">Real (EV)</th>
+                      <th className="border border-slate-300 p-2 text-right w-20">Gasto (AC)</th>
+                      <th className="border border-slate-300 p-2 text-center w-16 bg-[#e8f0fe] text-[#005a9e]">% Físico</th>
+                      <th className="border border-slate-300 p-2 text-right w-20 bg-[#e6f4ea] text-[#137333]">Ganancia (CV)</th>
+                      <th className="border border-slate-300 p-2 text-right w-20 bg-[#fff4e5] text-[#e65100]">Atraso (SV)</th>
+                      <th className="border border-slate-300 p-2 text-center w-10">SPI</th>
+                      <th className="border border-slate-300 p-2 text-center w-10">CPI</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-[10px] text-slate-800">
+                    {items.length === 0 && (
+                       <tr><td colSpan="14" className="text-center p-8 text-slate-500">No hay partidas registradas en el proyecto.</td></tr>
+                    )}
+                    {items.map(item => {
+                      let itemBAC = 0, itemPV = 0, itemEV = 0, itemAC = 0;
+                      
+                      if (item.type === 'wbs') {
+                          itemBAC = getWBSPartial(item.id, 'total');
+                          const children = items.filter(i => i.type === 'item' && i.id.startsWith(item.id + '.') && i.isIncluded !== false);
+                          itemEV = children.reduce((acc, i) => {
+                              let sum = 0; for(let m=1; m<=dashMonth; m++) sum += (i[`execM${m}`] || 0) * i.price; return acc + sum;
+                          }, 0);
+                          itemPV = children.reduce((acc, i) => {
+                              let sum = 0; for(let m=1; m<=dashMonth; m++) sum += (i[`planM${m}`] || 0) * i.price; return acc + sum;
+                          }, 0);
+                          itemAC = children.reduce((acc, i) => {
+                              let sum = 0; 
+                              for(let m=1; m<=dashMonth; m++) {
+                                const ac = i[`acM${m}`] || {...baseAC};
+                                sum += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                              }
+                              return acc + sum;
+                          }, 0);
+                      } else {
+                          itemBAC = item.qty * item.price;
+                          for(let m=1; m<=dashMonth; m++) {
+                              itemPV += (item[`planM${m}`] || 0) * item.price;
+                              itemEV += (item[`execM${m}`] || 0) * item.price;
+                              const ac = item[`acM${m}`] || {...baseAC};
+                              itemAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                          }
+                      }
+
+                      const itemCV = itemEV - itemAC;
+                      const itemSV = itemEV - itemPV;
+                      const itemSPI = itemPV > 0 ? itemEV / itemPV : 1;
+                      const itemCPI = itemAC > 0 ? itemEV / itemAC : 1;
+                      const itemPercent = itemBAC > 0 ? (itemEV / itemBAC) * 100 : 0;
+                      const depth = item.id.split('.').length - 1;
+                      const isTopLevel = depth === 0;
+
+                      return (
+                      <tr key={item.id} className={`transition-colors ${item.type === 'wbs' ? (isTopLevel ? 'bg-[#3a4a5a] text-white font-bold' : 'bg-[#e9ecef] text-slate-900 font-bold') : 'hover:bg-[#f2f8fc] bg-white border-b border-slate-200'} ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                        <td className={`border p-1.5 text-center ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium text-slate-500'}`}>{item.id}</td>
+                        <td className={`border p-1.5 ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50] uppercase' : 'border-slate-300 uppercase') : 'border-slate-300'}`} style={{ paddingLeft: `${Math.max(1, depth * 12)}px` }}>{item.desc}</td>
+                        <td className={`border p-1.5 text-center ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 text-slate-600'}`}>{item.type === 'wbs' ? '' : item.startDate}</td>
+                        <td className={`border p-1.5 text-center ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 text-slate-600'}`}>{item.type === 'wbs' ? '' : item.endDate}</td>
+                        <td className={`border p-1.5 text-center ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300'}`}>
+                          {item.type === 'item' && (
+                             <span className={`px-1.5 py-0.5 rounded-sm text-[8px] font-bold uppercase tracking-wider ${
+                                item.status === 'En Ejecución' ? 'bg-[#e8f0fe] text-[#005a9e]' :
+                                item.status === 'Completado' ? 'bg-[#e6f4ea] text-[#137333]' :
+                                item.status === 'En Pausa' ? 'bg-[#fce8e6] text-[#c5221f]' :
+                                'bg-slate-100 text-slate-500 border border-slate-200'
+                             }`}>
+                                {item.status || 'Pendiente'}
+                             </span>
+                          )}
+                        </td>
+                        <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium'}`}>S/ {formatCurrency(itemBAC)}</td>
+                        <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium text-slate-600'}`}>S/ {formatCurrency(itemPV)}</td>
+                        <td className={`border p-1.5 text-right font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50] text-blue-200' : 'border-slate-300 text-[#005a9e]') : 'border-slate-300 text-[#005a9e]'}`}>S/ {formatCurrency(itemEV)}</td>
+                        <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium text-[#e65100]'}`}>S/ {formatCurrency(itemAC)}</td>
+                        
+                        <td className={`border p-1.5 text-center font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 bg-[#f4f8ff]'}`}>{itemPercent.toFixed(1)}%</td>
+                        
+                        <td className={`border p-1.5 text-right font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 bg-slate-50'}`}>
+                           <span className={itemCV >= 0 ? (isTopLevel ? 'text-green-300' : 'text-[#137333]') : (isTopLevel ? 'text-red-300' : 'text-[#d32f2f]')}>
+                              {itemCV >= 0 ? `+ S/ ${formatCurrency(itemCV)}` : `- S/ ${formatCurrency(Math.abs(itemCV))}`}
+                           </span>
+                        </td>
+                        <td className={`border p-1.5 text-right font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 bg-slate-50'}`}>
+                           <span className={itemSV >= 0 ? (isTopLevel ? 'text-blue-300' : 'text-[#005a9e]') : (isTopLevel ? 'text-orange-300' : 'text-[#e65100]')}>
+                              {itemSV >= 0 ? `+ S/ ${formatCurrency(itemSV)}` : `- S/ ${formatCurrency(Math.abs(itemSV))}`}
+                           </span>
+                        </td>
+                        
+                        <td className={`border p-1.5 text-center font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300'}`}>
+                           <span className={itemSPI >= 1 ? (isTopLevel ? 'text-green-300' : 'text-[#137333]') : (isTopLevel ? 'text-red-300' : 'text-[#d32f2f]')}>{itemSPI.toFixed(2)}</span>
+                        </td>
+                        <td className={`border p-1.5 text-center font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300'}`}>
+                           <span className={itemCPI >= 1 ? (isTopLevel ? 'text-green-300' : 'text-[#137333]') : (isTopLevel ? 'text-red-300' : 'text-[#d32f2f]')}>{itemCPI.toFixed(2)}</span>
+                        </td>
+                      </tr>
+                    )})}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* === PESTAÑA: ANÁLISIS INTELIGENTE DE PARTIDAS === */}
+          {activeTab === 'analisis' && (
+            <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+              <div className="p-3 border-b border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 shrink-0">
+                <div>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase flex items-center"><Search className="mr-1.5 text-[#005a9e]" size={14}/> Análisis de Rendimientos y Partidas</h2>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Diagnóstico automático de avances físicos y desviaciones contables por partida.</p>
+                </div>
+                <div className="flex items-center space-x-2 no-print">
+                   <div className="relative">
+                      <Search className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400" size={12}/>
+                      <input type="text" placeholder="Buscar código o partida..." value={searchAnalisis} onChange={(e) => setSearchAnalisis(e.target.value)} className="pl-6 pr-3 py-1 text-[10px] border border-slate-300 rounded-sm focus:outline-none focus:border-[#005a9e] focus:bg-[#e8f0fe] transition-colors w-64"/>
+                      {searchAnalisis && <button onClick={() => setSearchAnalisis('')} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"><X size={10}/></button>}
+                   </div>
+                   <div className="w-px h-4 bg-slate-300 mx-1"></div>
+                   <button onClick={() => window.print()} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-slate-400 rounded-sm text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors bg-white shadow-sm">
+                     <Printer size={14} className="text-slate-600"/> <span>PDF</span>
+                   </button>
+                   <button onClick={() => handleExportExcel('table-analisis', 'Analisis_Partidas')} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-green-600 rounded-sm text-xs font-bold text-green-700 hover:bg-green-50 transition-colors bg-white shadow-sm">
+                     <FileDown size={14}/> <span>Excel</span>
+                   </button>
+                </div>
+              </div>
+              
+              <div className="grid grid-cols-5 border-b border-slate-300 text-center shrink-0">
+                 <div className="p-2 border-r border-slate-300 bg-slate-50">
+                    <p className="text-[9px] font-bold text-slate-500 uppercase">En Tiempo y Costo</p>
+                    <p className="text-lg font-black text-slate-700">{analisisKPIs.cNormal}</p>
+                 </div>
+                 <div className="p-2 border-r border-slate-300 bg-[#e8f0fe]">
+                    <p className="text-[9px] font-bold text-[#005a9e] uppercase">Adelantadas / Ahorro</p>
+                    <p className="text-lg font-black text-[#005a9e]">{analisisKPIs.cExcelentes}</p>
+                 </div>
+                 <div className="p-2 border-r border-slate-300 bg-[#fff4e5]">
+                    <p className="text-[9px] font-bold text-[#e65100] uppercase">Con Atraso Físico</p>
+                    <p className="text-lg font-black text-[#e65100]">{analisisKPIs.cAtraso}</p>
+                 </div>
+                 <div className="p-2 border-r border-slate-300 bg-[#fce8e6]">
+                    <p className="text-[9px] font-bold text-[#c5221f] uppercase">Con Sobrecosto</p>
+                    <p className="text-lg font-black text-[#c5221f]">{analisisKPIs.cSobrecosto}</p>
+                 </div>
+                 <div className="p-2 bg-slate-100">
+                    <p className="text-[9px] font-bold text-slate-600 uppercase">Suspendidas</p>
+                    <p className="text-lg font-black text-slate-700">{analisisKPIs.cPausas}</p>
+                 </div>
+              </div>
+
+              <div className="overflow-x-auto flex-1 bg-white custom-scrollbar">
+                <table id="table-analisis" className="w-full text-left border-collapse text-[10px] min-w-[1300px]">
+                  <thead className="sticky top-0 bg-[#f0f0f0] shadow-sm z-10">
+                    <tr className="font-bold text-slate-700 uppercase tracking-wider">
+                      <th className="border border-slate-300 p-2 text-center w-16">WBS</th>
+                      <th className="border border-slate-300 p-2 min-w-[200px]">Descripción de Partida</th>
+                      <th className="border border-slate-300 p-2 text-center w-16">Inicio</th>
+                      <th className="border border-slate-300 p-2 text-center w-16">Fin</th>
+                      <th className="border border-slate-300 p-2 text-center w-12">Días</th>
+                      <th className="border border-slate-300 p-2 text-center w-12">Und</th>
+                      <th className="border border-slate-300 p-2 text-right w-16">Metrado</th>
+                      <th className="border border-slate-300 p-2 text-right w-16">P.U.</th>
+                      <th className="border border-slate-300 p-2 text-right w-20">Parcial</th>
+                      <th className="border border-slate-300 p-2 text-right w-20 bg-[#f4f8ff] text-[#005a9e]">Dist. Plan (PV)</th>
+                      <th className="border border-slate-300 p-2 text-right w-20 bg-[#fff9f5] text-[#e65100]">Gastos (AC)</th>
+                      <th className="border border-slate-300 p-2 text-center w-16 bg-[#e6f4ea] text-[#137333]">Av. Físico</th>
+                      <th className="border border-slate-300 p-2 text-right w-20">Dif. vs Prog.</th>
+                      <th className="border border-slate-300 p-2 min-w-[220px]">Diagnóstico / Observación Automática</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-[10px] text-slate-800">
+                    {displayAnalisisItems.length === 0 ? (
+                      <tr><td colSpan="14" className="text-center p-8 text-slate-500">No se encontraron partidas con ese filtro.</td></tr>
+                    ) : (
+                      displayAnalisisItems.map(item => {
+                          let itemBAC = 0, itemPV = 0, itemEV = 0, itemAC = 0;
+                          
+                          if (item.type === 'wbs') {
+                              itemBAC = getWBSPartial(item.id, 'total');
+                              const children = items.filter(i => i.type === 'item' && i.id.startsWith(item.id + '.') && i.isIncluded !== false);
+                              itemEV = children.reduce((acc, i) => {
+                                  let sum = 0; for(let m=1; m<=dashMonth; m++) sum += (i[`execM${m}`] || 0) * i.price; return acc + sum;
+                              }, 0);
+                              itemPV = children.reduce((acc, i) => {
+                                  let sum = 0; for(let m=1; m<=dashMonth; m++) sum += (i[`planM${m}`] || 0) * i.price; return acc + sum;
+                              }, 0);
+                              itemAC = children.reduce((acc, i) => {
+                                  let sum = 0; 
+                                  for(let m=1; m<=dashMonth; m++) {
+                                    const ac = i[`acM${m}`] || {...baseAC};
+                                    sum += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                                  }
+                                  return acc + sum;
+                              }, 0);
+                          } else {
+                              itemBAC = item.qty * item.price;
+                              for(let m=1; m<=dashMonth; m++) {
+                                  itemPV += (item[`planM${m}`] || 0) * item.price;
+                                  itemEV += (item[`execM${m}`] || 0) * item.price;
+                                  const ac = item[`acM${m}`] || {...baseAC};
+                                  itemAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                              }
+                          }
+
+                          const itemCV = itemEV - itemAC;
+                          const itemSV = itemEV - itemPV;
+                          const itemPercent = itemBAC > 0 ? (itemEV / itemBAC) * 100 : 0;
+                          const depth = item.id.split('.').length - 1;
+                          const isTopLevel = depth === 0;
+
+                          let durationDays = 0;
+                          if (item.type === 'item') {
+                             const startD = new Date(item.startDate || projectConfig.startDate);
+                             const endD = new Date(item.endDate || projectConfig.endDate);
+                             if (!isNaN(startD) && !isNaN(endD) && endD >= startD) {
+                                durationDays = Math.floor((endD - startD) / (1000 * 60 * 60 * 24)) + 1;
+                             }
+                          }
+
+                          let observacion = "";
+                          let badgeColor = "";
+
+                          if (item.type === 'item') {
+                             if (item.status === 'En Pausa') {
+                                observacion = "Trabajos suspendidos temporalmente. Revisar impacto en cronograma.";
+                                badgeColor = "text-[#c5221f] bg-[#fce8e6] border-red-200";
+                             } else if (itemPercent >= 100 || item.status === 'Completado') {
+                                observacion = "Ejecución al 100% completada.";
+                                badgeColor = "text-[#137333] bg-[#e6f4ea] border-green-200";
+                             } else if (itemCV < -1 && itemSV < -1) {
+                                observacion = "Crítico: Sobrecosto financiero y atraso físico. Urge plan de contingencia.";
+                                badgeColor = "text-[#c5221f] bg-[#fce8e6] border-red-200";
+                             } else if (itemCV < -1) {
+                                observacion = "Sobrecosto detectado. Los gastos contables exceden el valor ganado.";
+                                badgeColor = "text-[#c5221f] bg-[#fce8e6] border-red-200";
+                             } else if (itemSV < -1) {
+                                observacion = "Partida atrasada por bajo rendimiento. Se recomienda aumentar recursos.";
+                                badgeColor = "text-[#e65100] bg-[#fff4e5] border-orange-200";
+                             } else if (itemCV > 1 && itemSV > 1) {
+                                observacion = "Excelente: Ejecución adelantada y generando márgenes de ahorro.";
+                                badgeColor = "text-[#005a9e] bg-[#e8f0fe] border-blue-200";
+                             } else if (itemPV === 0 && itemEV === 0 && itemAC === 0) {
+                                observacion = "No iniciada (Según planificación).";
+                                badgeColor = "text-slate-500 bg-slate-100 border-slate-200";
+                             } else {
+                                observacion = "Avance correcto. Ejecución y costos dentro de los parámetros esperados.";
+                                badgeColor = "text-slate-700 bg-slate-50 border-slate-200";
+                             }
+                          }
+
+                          return (
+                             <tr key={item.id} className={`transition-colors ${item.type === 'wbs' ? (isTopLevel ? 'bg-[#3a4a5a] text-white font-bold' : 'bg-[#e9ecef] text-slate-900 font-bold') : 'hover:bg-[#f2f8fc] bg-white border-b border-slate-200'}`}>
+                                <td className={`border p-1.5 text-center ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium text-slate-500'}`}>{item.id}</td>
+                                <td className={`border p-1.5 ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50] uppercase' : 'border-slate-300 uppercase') : 'border-slate-300'}`} style={{ paddingLeft: `${Math.max(1, depth * 12)}px` }}>{item.desc}</td>
+                                {item.type === 'wbs' ? (
+                                   <React.Fragment>
+                                      <td className={`border p-1.5 text-center ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                                      <td className={`border p-1.5 text-center ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                                      <td className={`border p-1.5 text-center ${isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300'}`}></td>
+                                   </React.Fragment>
+                                ) : (
+                                   <React.Fragment>
+                                      <td className="border border-slate-300 p-1.5 text-center text-slate-600">{item.startDate}</td>
+                                      <td className="border border-slate-300 p-1.5 text-center text-slate-600">{item.endDate}</td>
+                                      <td className="border border-slate-300 p-1.5 text-center font-medium text-slate-600">{durationDays} d</td>
+                                   </React.Fragment>
+                                )}
+                                <td className={`border p-1.5 text-center uppercase ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 text-slate-600'}`}>{item.unit || ''}</td>
+                                <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium'}`}>{item.type === 'wbs' ? formatNumber(getWBSPartial(item.id, 'qty')) : item.qty}</td>
+                                <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium'}`}>{item.type === 'wbs' ? '' : formatNumber(item.price)}</td>
+                                <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-bold text-slate-700'}`}>S/ {formatCurrency(itemBAC)}</td>
+                                
+                                <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-medium text-[#005a9e] bg-[#f4f8ff]'}`}>S/ {formatCurrency(itemPV)}</td>
+                                <td className={`border p-1.5 text-right ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 font-bold text-[#e65100] bg-[#fff9f5]'}`}>S/ {formatCurrency(itemAC)}</td>
+                                
+                                <td className={`border p-1.5 text-center font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 text-[#137333] bg-[#e6f4ea]'}`}>{itemPercent.toFixed(1)}%</td>
+                                
+                                <td className={`border p-1.5 text-right font-bold ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300 bg-slate-50'}`}>
+                                   <span className={itemSV >= 0 ? (isTopLevel ? 'text-green-300' : 'text-[#137333]') : (isTopLevel ? 'text-orange-300' : 'text-[#e65100]')}>
+                                      {itemSV >= 0 ? `+ S/ ${formatCurrency(itemSV)}` : `- S/ ${formatCurrency(Math.abs(itemSV))}`}
+                                   </span>
+                                </td>
+                                
+                                <td className={`border p-1.5 ${item.type === 'wbs' ? (isTopLevel ? 'border-[#2c3e50]' : 'border-slate-300') : 'border-slate-300'}`}>
+                                   {item.type === 'item' && (
+                                      <div className={`px-2 py-1 rounded-sm border text-[9px] font-bold tracking-wide ${badgeColor}`}>
+                                        {observacion}
+                                      </div>
+                                   )}
+                                </td>
+                             </tr>
+                          );
+                       })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* === PESTAÑA: RUTA CRÍTICA Y ALERTAS (CPM) === */}
+          {activeTab === 'cpm' && (
+            <div className="bg-white border border-slate-300 rounded-sm overflow-hidden flex flex-col flex-1 animate-in fade-in duration-200">
+              <div className="p-3 border-b border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 shrink-0">
+                <div>
+                  <h2 className="text-xs font-bold text-slate-800 uppercase flex items-center"><GitCommit className="mr-1.5 text-[#005a9e]" size={14}/> Ruta Crítica y Panel de Alertas</h2>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Control inteligente de partidas en la ruta crítica, pausadas, con retraso físico o generando pérdidas económicas.</p>
+                </div>
+                <div className="flex items-center space-x-2 no-print">
+                   <button onClick={() => window.print()} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-slate-400 rounded-sm text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors bg-white shadow-sm">
+                     <Printer size={14} className="text-slate-600"/> <span>PDF</span>
+                   </button>
+                   <button onClick={() => handleExportExcel('table-cpm', 'Alertas_CPM')} className="flex items-center justify-center space-x-1.5 px-3 py-1 border border-green-600 rounded-sm text-xs font-bold text-green-700 hover:bg-green-50 transition-colors bg-white shadow-sm">
+                     <FileDown size={14}/> <span>Excel</span>
+                   </button>
+                </div>
+              </div>
+              <div className="overflow-x-auto flex-1 bg-white custom-scrollbar">
+                <table id="table-cpm" className="w-full text-left border-collapse text-[10px]">
+                  <thead className="sticky top-0 bg-[#f0f0f0] shadow-sm z-10">
+                    <tr className="font-bold text-slate-700 uppercase tracking-wider">
+                      <th className="border border-slate-300 p-2 text-center w-16">WBS</th>
+                      <th className="border border-slate-300 p-2 min-w-[200px]">Partida Crítica / Alerta</th>
+                      <th className="border border-slate-300 p-2 text-center w-16">Avance %</th>
+                      <th className="border border-slate-300 p-2 text-right w-20 bg-[#fff4e5] text-[#e65100]">Atraso Físico</th>
+                      <th className="border border-slate-300 p-2 text-center w-16 bg-[#fff4e5] text-[#e65100]">Días Atraso</th>
+                      <th className="border border-slate-300 p-2 text-right w-24 bg-[#fce8e6] text-[#c5221f]">Pérdida Económica</th>
+                      <th className="border border-slate-300 p-2 text-left min-w-[150px]">Condición / Estado Actual</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-[11px] text-slate-800">
+                    {alertItems.length === 0 ? (
+                       <tr><td colSpan="7" className="text-center p-8 text-slate-500 font-medium">No hay partidas en alerta ni marcadas en la ruta crítica. El proyecto está saludable.</td></tr>
+                    ) : (
+                      alertItems.map(item => {
+                        let qtyPlan = 0, qtyExec = 0, itemEV = 0, itemAC = 0;
+                        for(let m=1; m<=dashMonth; m++) {
+                           qtyPlan += (item[`planM${m}`] || 0);
+                           qtyExec += (item[`execM${m}`] || 0);
+                           itemEV += (item[`execM${m}`] || 0) * item.price;
+                           const ac = item[`acM${m}`] || {...baseAC};
+                           itemAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                        }
+                        
+                        const startD = new Date(item.startDate || projectConfig.startDate);
+                        const endD = new Date(item.endDate || projectConfig.endDate);
+                        let durationDays = 1;
+                        if (!isNaN(startD) && !isNaN(endD) && endD >= startD) {
+                           durationDays = Math.floor((endD - startD) / (1000 * 60 * 60 * 24)) + 1;
+                        }
+                        const dailyQty = item.qty > 0 ? item.qty / durationDays : 0;
+                        
+                        const isPaused = item.status === 'En Pausa';
+                        const qtyDiff = qtyPlan - qtyExec;
+                        const isDelayed = qtyDiff > 0.001;
+                        const daysDelayed = isDelayed && dailyQty > 0 ? (qtyDiff / dailyQty) : 0;
+                        const delayCost = isDelayed ? qtyDiff * item.price : 0;
+                        
+                        const costDiff = itemAC - itemEV;
+                        const isLosingMoney = costDiff > 0.001;
+                        const isCPM = item.isCPM;
+                        const percent = item.qty > 0 ? (qtyExec / item.qty) * 100 : 0;
+                        
+                        const totalLoss = delayCost + (isLosingMoney ? costDiff : 0);
+
+                        return (
+                          <tr key={item.id} className="hover:bg-[#f2f8fc] transition-colors border-b border-slate-200">
+                             <td className="border border-slate-300 p-1.5 text-center font-medium text-slate-500">{item.id}</td>
+                             <td className="border border-slate-300 p-1.5 font-bold text-slate-800">
+                               {item.desc}
+                               {isCPM && <span className="ml-2 inline-flex items-center px-1.5 py-0.5 rounded-sm bg-slate-800 text-white text-[8px] uppercase tracking-wider shadow-sm"><GitCommit size={8} className="mr-1"/> Ruta Crítica</span>}
+                             </td>
+                             <td className="border border-slate-300 p-1.5 text-center font-bold">
+                               <span className={percent >= 100 ? 'text-[#137333]' : 'text-[#005a9e]'}>{percent.toFixed(1)}%</span>
+                             </td>
+                             <td className="border border-slate-300 p-1.5 text-right font-bold text-[#e65100]">
+                               {isDelayed ? `${formatNumber(qtyDiff)} ${item.unit}` : '-'}
+                             </td>
+                             <td className="border border-slate-300 p-1.5 text-center font-bold text-[#e65100]">
+                               {isDelayed && daysDelayed > 0 ? `${daysDelayed.toFixed(1)} d` : '-'}
+                             </td>
+                             <td className="border border-slate-300 p-1.5 text-right font-bold text-[#c5221f]">
+                               {totalLoss > 0 ? `S/ ${formatCurrency(totalLoss)}` : '-'}
+                             </td>
+                             <td className="border border-slate-300 p-1.5 text-left">
+                                <div className="flex flex-wrap gap-1">
+                                   {isPaused && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#fce8e6] text-[#c5221f] text-[8px] font-bold uppercase border border-red-200">
+                                         <AlertTriangle size={8} className="mr-1"/> Pausado: {item.pauseDetails?.reason || 'Sin motivo'}
+                                      </span>
+                                   )}
+                                   {isDelayed && !isPaused && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#fff4e5] text-[#e65100] text-[8px] font-bold uppercase border border-orange-200">
+                                         <TrendingUp size={8} className="mr-1 transform rotate-45"/> Retraso
+                                      </span>
+                                   )}
+                                   {isLosingMoney && !isPaused && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#fce8e6] text-[#c5221f] text-[8px] font-bold uppercase border border-red-200">
+                                         <ArrowDownRight size={8} className="mr-1"/> Pérdida
+                                      </span>
+                                   )}
+                                   {!isPaused && !isDelayed && !isLosingMoney && isCPM && (
+                                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-sm bg-[#e6f4ea] text-[#137333] text-[8px] font-bold uppercase border border-green-200">
+                                         <ShieldCheck size={8} className="mr-1"/> Saludable
+                                      </span>
+                                   )}
+                                </div>
+                             </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* === PESTAÑA: REPORTES === */}
+          {activeTab === 'reports' && (
+            <div className="animate-in fade-in duration-300 flex flex-col flex-1 h-full w-full bg-[#eef0f3]">
+              <div className="flex flex-col sm:flex-row justify-between items-center mb-4 no-print shrink-0 border-b border-slate-300 pb-3 p-4 bg-white shadow-sm">
+                 <div className="flex items-center mb-3 sm:mb-0">
+                    <div className="p-1.5 bg-[#e8f0fe] rounded-sm mr-3 border border-[#005a9e]/20">
+                       <FileText className="text-[#005a9e]" size={20}/>
+                    </div>
+                    <div>
+                       <h2 className="text-lg font-black text-slate-800 uppercase tracking-tight leading-none">Reporte Mensual de Valorización</h2>
+                       <p className="text-[10px] text-slate-500 font-medium mt-1 uppercase tracking-wider">Documento formal para presentación a Supervisión / Cliente</p>
+                    </div>
+                 </div>
+                 <div className="flex space-x-2 no-print">
+                    <button onClick={() => window.print()} className="px-5 py-2 bg-slate-800 hover:bg-slate-900 border border-slate-900 text-white text-[11px] font-bold uppercase tracking-wider rounded-sm shadow-sm transition-all flex items-center">
+                       <Printer size={14} className="mr-2"/> PDF
+                    </button>
+                    <button onClick={() => handleExportExcel('tabla-detalle-valorizacion', 'Valorizacion_Mensual')} className="px-5 py-2 bg-[#137333] hover:bg-[#0d5224] border border-[#137333] text-white text-[11px] font-bold uppercase tracking-wider rounded-sm shadow-sm transition-all flex items-center">
+                       <FileDown size={14} className="mr-2"/> Excel
+                    </button>
+                 </div>
+              </div>
+
+              <div className="flex-1 overflow-y-auto custom-scrollbar p-2 lg:p-4 print:p-0 print:overflow-visible">
+                  <div className="bg-white p-6 lg:p-8 mx-auto w-full max-w-[1300px] shadow-[0_8px_30px_rgb(0,0,0,0.04)] border border-slate-200 rounded-lg print:shadow-none print:border-none print:w-full print:max-w-none print:p-0 font-sans print:font-serif">
+                     <style>{`@media print { .page-break { page-break-before: always; } }`}</style>
+                     
+                     <div className="border border-slate-300 print:border-black mb-6 w-full text-[10px] rounded-sm overflow-hidden print:rounded-none">
+                        <div className="flex border-b border-slate-300 print:border-black">
+                           <div className="w-3/4 p-4 border-r border-slate-300 print:border-black flex flex-col justify-center items-start bg-white">
+                              <h1 className="text-[18px] font-black uppercase tracking-tight text-slate-800 print:text-black">Reporte Técnico de Obra</h1>
+                              <h2 className="text-[11px] font-bold uppercase mt-1 text-[#005a9e] print:text-black">Valorización N° {dashMonth}</h2>
+                           </div>
+                           <div className="w-1/4 p-4 flex flex-col justify-center bg-slate-50 print:bg-transparent text-slate-700 print:text-black text-[10px]">
+                              <p className="flex justify-between border-b border-slate-200 print:border-gray-300 pb-1 mb-1"><span className="font-bold">Fecha:</span> {new Date().toLocaleDateString('es-PE')}</p>
+                              <p className="flex justify-between border-b border-slate-200 print:border-gray-300 pb-1 mb-1"><span className="font-bold">Periodo:</span> {getPeriodLabel(dashMonth)}</p>
+                              <p className="flex justify-between"><span className="font-bold">Página:</span> 1 de 1</p>
+                           </div>
+                        </div>
+                        <div className="flex bg-white">
+                           <div className="w-full p-3 grid grid-cols-2 md:grid-cols-4 gap-4 text-slate-700 print:text-black">
+                              <div className="flex flex-col"><span className="text-[8px] font-bold uppercase text-slate-400 print:text-black">Proyecto</span> <span className="font-bold text-[11px]">{projectConfig.name}</span></div>
+                              <div className="flex flex-col"><span className="text-[8px] font-bold uppercase text-slate-400 print:text-black">Cliente</span> <span className="font-bold text-[11px]">{projectConfig.client}</span></div>
+                              <div className="flex flex-col"><span className="text-[8px] font-bold uppercase text-slate-400 print:text-black">Ubicación</span> <span className="font-bold text-[11px]">{projectConfig.location}</span></div>
+                              <div className="flex flex-col"><span className="text-[8px] font-bold uppercase text-slate-400 print:text-black">Plazo Ejecución</span> <span className="font-bold text-[11px]">{projectDays} días</span></div>
+                           </div>
+                        </div>
+                     </div>
+
+                     <div className="mb-8">
+                        <h3 className="text-[12px] font-bold text-white bg-[#1a2233] print:bg-transparent print:text-black print:border-b-2 print:border-black py-2 px-4 uppercase tracking-wider mb-4 rounded-t-sm print:rounded-none flex items-center">
+                           1. Resumen Ejecutivo y Estado Financiero (EVM)
+                        </h3>
+                        
+                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+                           <div className="bg-white border border-slate-200 print:border-black rounded-md print:rounded-none p-4 shadow-sm print:shadow-none flex flex-col justify-between">
+                              <div className="flex items-center space-x-1.5 text-slate-500 print:text-black mb-1">
+                                 <span className="text-[9px] font-bold uppercase">Presupuesto (BAC)</span>
+                              </div>
+                              <span className="text-[15px] font-black text-slate-800 print:text-black">S/ {formatCurrency(evmData.BAC)}</span>
+                           </div>
+                           
+                           <div className="bg-[#f4f8ff] print:bg-transparent border border-blue-200 print:border-black rounded-md print:rounded-none p-4 shadow-sm print:shadow-none flex flex-col justify-between">
+                              <div className="flex items-center space-x-1.5 text-[#005a9e] print:text-black mb-1">
+                                 <span className="text-[9px] font-bold uppercase">Valorizado (EV)</span>
+                              </div>
+                              <span className="text-[15px] font-black text-[#005a9e] print:text-black">S/ {formatCurrency(evmData.EV)}</span>
+                           </div>
+
+                           <div className="bg-[#fff9f5] print:bg-transparent border border-orange-200 print:border-black rounded-md print:rounded-none p-4 shadow-sm print:shadow-none flex flex-col justify-between">
+                              <div className="flex items-center space-x-1.5 text-[#e65100] print:text-black mb-1">
+                                 <span className="text-[9px] font-bold uppercase">Ejecutado Real (AC)</span>
+                              </div>
+                              <span className="text-[15px] font-black text-[#e65100] print:text-black">S/ {formatCurrency(evmData.AC)}</span>
+                           </div>
+
+                           <div className={`border rounded-md print:rounded-none p-4 shadow-sm print:shadow-none flex flex-col justify-between ${evmData.CV >= 0 ? 'bg-[#e6f4ea] border-green-200 print:border-black' : 'bg-[#fce8e6] border-red-200 print:border-black'}`}>
+                              <div className={`flex items-center space-x-1.5 mb-1 ${evmData.CV >= 0 ? 'text-[#137333]' : 'text-[#c5221f]'} print:text-black`}>
+                                 <span className="text-[9px] font-bold uppercase">{evmData.CV >= 0 ? 'Utilidad (CV)' : 'Pérdida (CV)'}</span>
+                              </div>
+                              <span className={`text-[15px] font-black print:text-black ${evmData.CV >= 0 ? 'text-[#137333]' : 'text-[#c5221f]'}`}>
+                                {evmData.CV >= 0 ? '+' : '-'} S/ {formatCurrency(Math.abs(evmData.CV))}
+                              </span>
+                           </div>
+
+                           <div className="bg-white border border-slate-200 print:border-black rounded-md print:rounded-none p-4 shadow-sm print:shadow-none flex flex-col justify-between">
+                              <div className="flex items-center space-x-1.5 text-slate-500 print:text-black mb-1">
+                                 <span className="text-[9px] font-bold uppercase">Saldo Pendiente</span>
+                              </div>
+                              <span className="text-[15px] font-black text-slate-800 print:text-black">S/ {formatCurrency(evmData.BAC - evmData.EV)}</span>
+                           </div>
+
+                           <div className="bg-white border border-slate-200 print:border-black rounded-md print:rounded-none p-4 shadow-sm print:shadow-none flex flex-col justify-center">
+                              <div className="flex justify-between items-end mb-1.5">
+                                 <span className="text-[9px] font-bold uppercase text-slate-500 print:text-black">Avance Físico</span>
+                                 <span className="text-[15px] font-black text-[#005a9e] print:text-black">{evmData.execPercent.toFixed(1)}%</span>
+                              </div>
+                              <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden print:border print:border-black">
+                                 <div className="bg-[#005a9e] h-full print:bg-black" style={{ width: `${Math.min(evmData.execPercent, 100)}%` }}></div>
+                              </div>
+                           </div>
+                        </div>
+                     </div>
+
+                     <div className="mb-8 page-break-inside-avoid">
+                        <h3 className="text-[12px] font-bold text-white bg-[#1a2233] print:bg-transparent print:text-black print:border-b-2 print:border-black py-2 px-4 uppercase tracking-wider mb-4 rounded-t-sm print:rounded-none flex items-center">
+                           2. Gráficos de Control y Análisis Mensual
+                        </h3>
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                           <div className="border border-slate-200 print:border-black p-4 rounded-lg print:rounded-none bg-white shadow-sm print:shadow-none flex flex-col">
+                              <h4 className="text-[10px] font-bold text-center text-slate-800 print:text-black mb-3 uppercase tracking-wide">Curva S: Evolución Acumulada</h4>
+                              <div className="h-56 w-full shrink-0">
+                                 <ResponsiveContainer width="100%" height="100%">
+                                   <LineChart data={evmData.chartData} margin={{ top: 15, right: 10, bottom: 0, left: -20 }}>
+                                     <CartesianGrid strokeDasharray="3 3" vertical={true} stroke="#e2e8f0" />
+                                     <XAxis dataKey="mes" tick={{fontSize: 9, fill: '#64748b'}} axisLine={{stroke: '#94a3b8'}} tickLine={false}/>
+                                     <YAxis tickFormatter={(val) => `${val.toFixed(0)}%`} tick={{fontSize: 9, fill: '#64748b'}} domain={[0, 120]} axisLine={false} tickLine={false}/>
+                                     <Legend verticalAlign="top" height={20} iconType="square" wrapperStyle={{fontSize: '9px', fontWeight: 'bold'}} />
+                                     <ReferenceLine x={getPeriodLabel(dashMonth)} stroke="#000" strokeDasharray="3 3" />
+                                     <Line type="linear" dataKey="pvPercent" name="Programado" stroke="#5b9bd5" strokeWidth={2.5} dot={{r: 3, fill: '#5b9bd5'}} isAnimationActive={false} />
+                                     <Line type="linear" dataKey="evPercent" name="Avance Real" stroke="#ed7d31" strokeWidth={2.5} dot={{r: 3, fill: '#ed7d31'}} isAnimationActive={false} />
+                                     <Line type="linear" dataKey="acPercent" name="Gastos Contable" stroke="#a5a5a5" strokeWidth={2.5} dot={{r: 3, fill: '#a5a5a5'}} isAnimationActive={false} />
+                                   </LineChart>
+                                 </ResponsiveContainer>
+                              </div>
+                           </div>
+
+                           <div className="border border-slate-200 print:border-black rounded-lg print:rounded-none bg-white shadow-sm print:shadow-none overflow-hidden flex flex-col">
+                              <h4 className="text-[10px] font-bold text-center text-slate-800 print:text-black m-4 uppercase tracking-wide">Desempeño por Periodo</h4>
+                              <div className="overflow-x-auto custom-scrollbar flex-1">
+                                 <table className="w-full text-center border-collapse text-[9px]">
+                                    <thead className="bg-[#e2e8f0] print:bg-gray-200 text-slate-700 print:text-black border-y border-slate-300 print:border-black">
+                                       <tr className="font-bold uppercase tracking-wider">
+                                          <th className="p-2.5 border-r border-slate-300 print:border-black">Mes</th>
+                                          <th className="p-2.5 border-r border-slate-300 print:border-black">Plan (PV)</th>
+                                          <th className="p-2.5 border-r border-slate-300 print:border-black">Real (EV)</th>
+                                          <th className="p-2.5 border-r border-slate-300 print:border-black">Gasto (AC)</th>
+                                          <th className="p-2.5 border-r border-slate-300 print:border-black">Ganancia</th>
+                                          <th className="p-2.5">Av. Fís.</th>
+                                       </tr>
+                                    </thead>
+                                    <tbody className="text-slate-800 print:text-black">
+                                       {evmData.chartData.filter(d => d.mes !== 'S0' && d.mes !== 'Inicio').map((d, i) => {
+                                          const isFuture = i + 1 > dashMonth;
+                                          return (
+                                          <tr key={i} className={`border-b border-slate-200 print:border-black ${i + 1 === dashMonth ? 'bg-[#f4f8ff] print:bg-transparent font-bold' : 'hover:bg-slate-50'}`}>
+                                             <td className="p-2 border-r border-slate-200 print:border-black font-bold">{d.mes}</td>
+                                             <td className="p-2 border-r border-slate-200 print:border-black">S/ {formatCurrency(d.PV)}</td>
+                                             <td className="p-2 border-r border-slate-200 print:border-black text-[#005a9e] print:text-black">{isFuture ? '-' : `S/ ${formatCurrency(d.EV)}`}</td>
+                                             <td className="p-2 border-r border-slate-200 print:border-black text-[#e65100] print:text-black">{isFuture ? '-' : `S/ ${formatCurrency(d.AC)}`}</td>
+                                             <td className={`p-2 border-r border-slate-200 print:border-black font-bold ${!isFuture ? (d.CV >= 0 ? 'text-[#137333] print:text-black' : 'text-[#c5221f] print:text-black') : ''}`}>
+                                                {!isFuture ? (d.CV >= 0 ? `+${formatCurrency(d.CV)}` : `-${formatCurrency(Math.abs(d.CV))}`) : '-'}
+                                             </td>
+                                             <td className="p-2 font-bold">{isFuture ? '-' : `${d.evPercent.toFixed(1)}%`}</td>
+                                          </tr>
+                                       )})}
+                                    </tbody>
+                                 </table>
+                              </div>
+                           </div>
+                        </div>
+                     </div>
+
+                     <div className="mb-8 page-break-inside-avoid">
+                        <h3 className="text-[12px] font-bold text-white bg-[#1a2233] print:bg-transparent print:text-black print:border-b-2 print:border-black py-2 px-4 uppercase tracking-wider mb-4 rounded-t-sm print:rounded-none flex items-center">
+                           3. Cuadro Detallado de Control de Partidas
+                        </h3>
+                        <div className="border border-slate-300 print:border-black rounded-lg print:rounded-none overflow-hidden shadow-sm print:shadow-none">
+                           <table id="tabla-detalle-valorizacion" className="w-full text-left border-collapse text-[9px] print:text-[8px]">
+                              <thead className="bg-[#e2e8f0] print:bg-gray-200 text-slate-700 print:text-black border-b border-slate-300 print:border-black">
+                                 <tr className="font-bold uppercase tracking-wider text-center">
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-8">WBS</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black text-left min-w-[200px]">Descripción de la Partida</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-6">Und</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-12">Metrado<br/>Total</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-12">P.U.<br/>(S/)</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-16">Total Ppto<br/>(S/)</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-16 bg-orange-50 print:bg-transparent text-orange-900 print:text-black">Ejecutado<br/>(AC)</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-16 bg-blue-50 print:bg-transparent text-blue-900 print:text-black">Valorizado<br/>(EV)</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-16">Diferencia<br/>(CV)</th>
+                                    <th className="p-2.5 border-r border-slate-300 print:border-black w-8">% Av.</th>
+                                    <th className="p-2.5 w-16 text-center">Condición</th>
+                                 </tr>
+                              </thead>
+                              <tbody>
+                                 {items.map(item => {
+                                    let itemBAC = 0, itemPV = 0, itemEV = 0, itemAC = 0;
+                                    
+                                    if (item.type === 'wbs') {
+                                        itemBAC = getWBSPartial(item.id, 'total');
+                                        const children = items.filter(i => i.type === 'item' && i.id.startsWith(item.id + '.') && i.isIncluded !== false);
+                                        itemEV = children.reduce((acc, i) => {
+                                            let sum = 0; for(let m=1; m<=dashMonth; m++) sum += (i[`execM${m}`] || 0) * i.price; return acc + sum;
+                                        }, 0);
+                                        itemPV = children.reduce((acc, i) => {
+                                            let sum = 0; for(let m=1; m<=dashMonth; m++) sum += (i[`planM${m}`] || 0) * i.price; return acc + sum;
+                                        }, 0);
+                                        itemAC = children.reduce((acc, i) => {
+                                            let sum = 0; 
+                                            for(let m=1; m<=dashMonth; m++) {
+                                              const ac = i[`acM${m}`] || {...baseAC};
+                                              sum += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                                            }
+                                            return acc + sum;
+                                        }, 0);
+                                    } else {
+                                        itemBAC = item.qty * item.price;
+                                        for(let m=1; m<=dashMonth; m++) {
+                                            itemPV += (item[`planM${m}`] || 0) * item.price;
+                                            itemEV += (item[`execM${m}`] || 0) * item.price;
+                                            const ac = item[`acM${m}`] || {...baseAC};
+                                            itemAC += (ac.mo + ac.mat + ac.eq + ac.sub + ac.ot);
+                                        }
+                                    }
+
+                                    const depth = item.id.split('.').length - 1;
+                                    const isTopLevel = depth === 0;
+                                    const percentTotal = itemBAC > 0 ? (itemEV / itemBAC) * 100 : 0;
+                                    const itemCV = itemEV - itemAC;
+
+                                    let estadoVisual = "NORMAL";
+                                    let badgeClass = "text-slate-600 bg-slate-100 border-slate-200";
+
+                                    if (item.type === 'item') {
+                                       if (percentTotal >= 100 || item.status === 'Completado') {
+                                           estadoVisual = "FINALIZADO";
+                                           badgeClass = "text-[#137333] bg-[#e6f4ea] border-green-200";
+                                       } else if (item.status === 'En Pausa') {
+                                           estadoVisual = "PAUSADO";
+                                           badgeClass = "text-[#c5221f] bg-[#fce8e6] border-red-200";
+                                       } else if (itemEV < itemAC) {
+                                           estadoVisual = "SOBRECOSTO";
+                                           badgeClass = "text-[#e65100] bg-[#fff4e5] border-orange-200";
+                                       } else if (itemEV < itemPV) {
+                                           estadoVisual = "ATRASO";
+                                           badgeClass = "text-amber-700 bg-amber-50 border-amber-200";
+                                       } else {
+                                           estadoVisual = "EN TIEMPO";
+                                           badgeClass = "text-[#005a9e] bg-[#e8f0fe] border-blue-200";
+                                       }
+                                    }
+
+                                    if (item.type === 'wbs') {
+                                       return (
+                                          <tr key={item.id} className={`${isTopLevel ? 'bg-slate-300 print:bg-slate-300 font-bold' : 'bg-slate-100 print:bg-gray-100 font-bold'} border-b border-slate-300 print:border-black ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-center">{item.id}</td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 uppercase text-slate-800 print:text-black" style={{ paddingLeft: `${Math.max(1, depth * 8)}px` }}>{item.desc}</td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-center uppercase">{item.unit || ''}</td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-right"></td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-right"></td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-right text-slate-800 print:text-black">{formatCurrency(itemBAC)}</td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-right text-[#e65100] print:text-black">{formatCurrency(itemAC)}</td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-right text-[#005a9e] print:text-black bg-blue-50/50 print:bg-transparent">{formatCurrency(itemEV)}</td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-right">
+                                                <span className={itemCV >= 0 ? 'text-[#137333] print:text-black' : 'text-[#d32f2f] print:text-black'}>{itemCV >= 0 ? `+${formatCurrency(itemCV)}` : `-${formatCurrency(Math.abs(itemCV))}`}</span>
+                                             </td>
+                                             <td className="border-r border-slate-300 print:border-black p-2 text-center">{percentTotal.toFixed(1)}%</td>
+                                             <td className="p-2 text-center"></td>
+                                          </tr>
+                                       );
+                                    }
+
+                                    return (
+                                       <tr key={item.id} className={`bg-white hover:bg-slate-50 transition-colors border-b border-slate-200 print:border-black ${item.isIncluded === false ? 'opacity-40 grayscale' : ''}`}>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-center text-slate-600 print:text-black">{item.id}</td>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-slate-700 print:text-black truncate max-w-[200px]" style={{ paddingLeft: `${depth * 8}px` }}>{item.desc}</td>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-center uppercase text-slate-500 print:text-black">{item.unit}</td>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-right text-slate-600 print:text-black">{item.qty}</td>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-right text-slate-600 print:text-black">{item.price}</td>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-right font-medium text-slate-700 print:text-black">{formatCurrency(itemBAC)}</td>
+                                          
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-right text-slate-600 print:text-black">{formatCurrency(itemAC)}</td>
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-right font-bold text-[#005a9e] print:text-black bg-[#f4f8ff] print:bg-transparent">{formatCurrency(itemEV)}</td>
+                                          
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-right font-bold">
+                                             <span className={itemCV >= 0 ? 'text-[#137333] print:text-black' : 'text-[#d32f2f] print:text-black'}>{itemCV >= 0 ? `+${formatCurrency(itemCV)}` : `-${formatCurrency(Math.abs(itemCV))}`}</span>
+                                          </td>
+                                          
+                                          <td className="border-r border-slate-200 print:border-black p-1.5 text-center font-bold text-slate-700 print:text-black">{percentTotal.toFixed(0)}%</td>
+                                          <td className="p-1 text-center">
+                                             <div className={`px-1 py-0.5 text-[7px] font-black uppercase tracking-wider rounded-sm border print:border-none print:bg-transparent print:text-black ${badgeClass}`}>
+                                                {estadoVisual}
+                                             </div>
+                                          </td>
+                                       </tr>
+                                    );
+                                 })}
+                              </tbody>
+                           </table>
+                        </div>
+                     </div>
+
+                     {pausedItemsList.length > 0 && (
+                       <div className="mb-8 page-break-inside-avoid">
+                         <h3 className="text-[12px] font-bold text-white bg-[#1a2233] print:bg-transparent print:text-black print:border-b-2 print:border-black py-2 px-4 uppercase tracking-wider mb-4 rounded-t-sm print:rounded-none flex items-center">
+                           4. Registro de Partidas en Pausa / Suspensión
+                         </h3>
+                         <div className="border border-slate-300 print:border-black rounded-lg print:rounded-none overflow-hidden shadow-sm print:shadow-none">
+                             <table className="w-full text-left border-collapse text-[9px] print:text-[8px]">
+                               <thead className="bg-[#e2e8f0] print:bg-gray-200 text-slate-700 print:text-black border-b border-slate-300 print:border-black">
+                                 <tr className="font-bold uppercase tracking-wider text-center">
+                                   <th className="p-2 border-r border-slate-300 print:border-black w-8">WBS</th>
+                                   <th className="p-2 border-r border-slate-300 print:border-black text-left">Descripción de la Partida</th>
+                                   <th className="p-2 border-r border-slate-300 print:border-black text-left">Motivo de Suspensión</th>
+                                   <th className="p-2 border-r border-slate-300 print:border-black w-16">Desde</th>
+                                   <th className="p-2 border-r border-slate-300 print:border-black w-16">Hasta</th>
+                                   <th className="p-2 border-r border-slate-300 print:border-black w-16">Und. Afectadas</th>
+                                   <th className="p-2 border-r border-slate-300 print:border-black w-16">Impacto Económico</th>
+                                 </tr>
+                               </thead>
+                               <tbody>
+                                 {pausedItemsList.map(item => (
+                                   <tr key={item.id} className="bg-white border-b border-slate-200 print:border-black">
+                                     <td className="border-r border-slate-200 print:border-black p-2 text-center font-bold">{item.id}</td>
+                                     <td className="border-r border-slate-200 print:border-black p-2 font-bold">{item.desc}</td>
+                                     <td className="border-r border-slate-200 print:border-black p-2 text-red-700 print:text-black">{item.pauseDetails.reason}</td>
+                                     <td className="border-r border-slate-200 print:border-black p-2 text-center">{new Date(item.pauseDetails.start).toLocaleDateString('es-PE')}</td>
+                                     <td className="border-r border-slate-200 print:border-black p-2 text-center">{new Date(item.pauseDetails.end).toLocaleDateString('es-PE')}</td>
+                                     <td className="border-r border-slate-200 print:border-black p-2 text-right font-bold">{item.pauseDetails.qty} {item.unit}</td>
+                                     <td className="p-2 text-right font-bold text-[#c5221f] print:text-black">S/ {formatCurrency(item.pauseDetails.cost)}</td>
+                                   </tr>
+                                 ))}
+                               </tbody>
+                             </table>
+                         </div>
+                       </div>
+                     )}
+
+                     <div className="mt-16 flex justify-around items-center px-12 pb-4 page-break-inside-avoid">
+                        <div className="text-center w-48">
+                           <div className="border-t-2 border-slate-800 print:border-black mb-1.5"></div>
+                           <p className="font-bold text-[11px] uppercase text-slate-800 print:text-black">Ing. Residente de Obra</p>
+                           <p className="text-[10px] text-slate-500 print:text-black">EMPRESA CONTRATISTA</p>
+                        </div>
+                        <div className="text-center w-48">
+                           <div className="border-t-2 border-slate-800 print:border-black mb-1.5"></div>
+                           <p className="font-bold text-[11px] uppercase text-slate-800 print:text-black">Supervisión de Obra</p>
+                           <p className="text-[10px] text-slate-500 print:text-black">Firma y Sello</p>
+                        </div>
+                     </div>
+                  </div>
+              </div>
+            </div>
+          )}
+
+          {/* === MODALES GLOBALES === */}
+          {isConfigOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 animate-in fade-in duration-200 no-print">
+              <div className="bg-white rounded-sm shadow-xl w-full max-w-lg overflow-hidden flex flex-col border border-slate-400">
+                <div className="px-4 py-3 border-b border-slate-300 flex justify-between items-center bg-[#f0f0f0]">
+                  <div className="flex items-center space-x-2">
+                    <Settings size={16} className="text-slate-700"/>
+                    <div><h2 className="text-sm font-bold text-slate-900 uppercase">Configuración del Proyecto</h2></div>
+                  </div>
+                  <button onClick={() => setIsConfigOpen(false)} className="text-slate-500 hover:text-slate-800 transition-colors"><X size={16}/></button>
+                </div>
+                <div className="p-4 space-y-4">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Nombre de la Obra / Proyecto</label>
+                    <input type="text" value={projectConfig.name} onChange={e => setProjectConfig({...projectConfig, name: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 font-bold transition-colors" placeholder="Ej. Construcción de Colegio..."/>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Datos del Cliente</label>
+                      <input type="text" value={projectConfig.client} onChange={e => setProjectConfig({...projectConfig, client: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 transition-colors" placeholder="Nombre del Cliente"/>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Ubicación</label>
+                      <input type="text" value={projectConfig.location} onChange={e => setProjectConfig({...projectConfig, location: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 transition-colors" placeholder="Ciudad, País"/>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 border-t border-slate-200 pt-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Fecha de Inicio General</label>
+                      <input type="date" value={projectConfig.startDate} onChange={e => setProjectConfig({...projectConfig, startDate: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 transition-colors"/>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Fecha de Término General</label>
+                      <input type="date" value={projectConfig.endDate} onChange={e => setProjectConfig({...projectConfig, endDate: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 transition-colors"/>
+                    </div>
+                  </div>
+                  <div className="bg-[#f0f0f0] p-2 rounded-sm border border-slate-300">
+                     <p className="text-xs text-slate-700"><Activity size={12} className="inline mr-1"/> Duración calculada: <strong>{projectDays} días calendarios</strong>.</p>
+                  </div>
+                  <div className="flex justify-end pt-2">
+                    <button onClick={() => setIsConfigOpen(false)} className="px-4 py-1.5 rounded-sm text-xs font-bold text-white bg-[#005a9e] hover:bg-[#004a82] transition-colors shadow-sm w-full">Guardar Configuración</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {pausingItem && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 animate-in fade-in duration-200 no-print">
+              <div className="bg-white rounded-sm shadow-xl w-full max-w-xl overflow-hidden flex flex-col border border-slate-400">
+                <div className="px-4 py-3 border-b border-slate-300 flex justify-between items-center bg-[#fef5e7]">
+                  <div className="flex items-center space-x-2">
+                    <AlertTriangle size={16} className="text-[#e65100]"/>
+                    <div><h2 className="text-sm font-bold text-[#e65100] uppercase">Registrar Pausa / Suspensión</h2></div>
+                  </div>
+                  <button onClick={() => setPausingItem(null)} className="text-slate-500 hover:text-slate-800 transition-colors"><X size={16}/></button>
+                </div>
+                <div className="p-4 space-y-4">
+                  <div className="p-2 bg-[#fff9f5] border border-orange-200 flex items-center justify-between rounded-sm">
+                    <div>
+                      <p className="text-[9px] font-bold text-[#e65100] uppercase tracking-wider mb-0.5">Partida Afectada</p>
+                      <p className="text-xs font-bold text-slate-800">{pausingItem.id} - {pausingItem.desc}</p>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Motivo de la Pausa</label>
+                    <input type="text" value={pauseData.reason} onChange={e => setPauseData({...pauseData, reason: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#fff9f5] focus:border-[#e65100] outline-none text-xs text-slate-800 transition-colors" placeholder="Ej. Lluvias intensas, Falta de material..."/>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Fecha Inicio de Pausa</label>
+                      <input type="date" value={pauseData.start} onChange={e => setPauseData({...pauseData, start: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#fff9f5] focus:border-[#e65100] outline-none text-xs text-slate-800 transition-colors"/>
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Fecha Fin Estimada</label>
+                      <input type="date" value={pauseData.end} onChange={e => setPauseData({...pauseData, end: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#fff9f5] focus:border-[#e65100] outline-none text-xs text-slate-800 transition-colors"/>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Unidades Afectadas ({pausingItem.unit})</label>
+                      <input type="number" step="any" value={pauseData.qty} 
+                        onChange={e => {
+                          const q = parseFloat(e.target.value) || 0;
+                          const p = pausingItem.price || 0;
+                          setPauseData({...pauseData, qty: q, cost: parseFloat((q * p).toFixed(2))});
+                        }} 
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#fff9f5] focus:border-[#e65100] outline-none text-xs text-slate-800 font-bold text-right transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Impacto Económico (S/)</label>
+                      <input type="number" step="any" value={pauseData.cost} 
+                        onChange={e => {
+                          const c = parseFloat(e.target.value) || 0;
+                          const p = pausingItem.price || 0;
+                          const newQty = p > 0 ? parseFloat((c / p).toFixed(4)) : 0;
+                          setPauseData({...pauseData, cost: c, qty: newQty});
+                        }} 
+                        className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#fff9f5] focus:border-[#e65100] outline-none text-xs text-slate-800 font-bold text-right transition-colors"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex justify-end space-x-2 pt-4 border-t border-slate-200">
+                    <button onClick={() => setPausingItem(null)} className="px-4 py-1.5 rounded-sm text-xs font-bold text-slate-600 bg-[#f0f0f0] border border-slate-300 hover:bg-slate-200 transition-colors">Cancelar</button>
+                    <button onClick={handleSavePause} className="px-4 py-1.5 rounded-sm text-xs font-bold text-white bg-[#e65100] hover:bg-[#c54000] transition-colors flex items-center"><AlertTriangle size={12} className="mr-1.5"/> Registrar Pausa</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {editingItem && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 animate-in fade-in duration-200 no-print">
+              <div className="bg-white rounded-sm shadow-xl w-full max-w-xl overflow-hidden flex flex-col border border-slate-400">
+                <div className="px-4 py-3 border-b border-slate-300 flex justify-between items-center bg-[#f0f0f0]">
+                  <div className="flex items-center space-x-2">
+                    <CalendarDays size={16} className="text-[#005a9e]"/>
+                    <div><h2 className="text-sm font-bold text-slate-900 uppercase">Programación Avanzada de Partida</h2></div>
+                  </div>
+                  <button onClick={() => setEditingItem(null)} className="text-slate-500 hover:text-slate-800 transition-colors"><X size={16}/></button>
+                </div>
+                <div className="p-4 space-y-4">
+                  <div className="p-2 bg-[#f4f8ff] border border-blue-200 flex items-center justify-between rounded-sm">
+                    <div>
+                      <p className="text-[9px] font-bold text-[#005a9e] uppercase tracking-wider mb-0.5">Partida Seleccionada</p>
+                      <p className="text-xs font-bold text-slate-800">{editingItem.id} - {editingItem.desc}</p>
+                    </div>
+                    <span className="px-2 py-0.5 bg-white border border-slate-300 text-[10px] font-bold text-slate-600 shadow-sm uppercase">{editingItem.unit}</span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Fecha Inicio</label>
+                        <input type="date" value={modalData.start} onChange={e => setModalData({...modalData, start: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 transition-colors"/>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Fecha Fin</label>
+                        <input type="date" value={modalData.end} onChange={e => setModalData({...modalData, end: e.target.value})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 transition-colors"/>
+                      </div>
+                    </div>
+                    <div className="space-y-3">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Metrado Total ({editingItem.unit})</label>
+                        <input type="number" step="any" value={modalData.qty} onChange={e => setModalData({...modalData, qty: parseFloat(e.target.value)||0})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 font-bold text-right transition-colors"/>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-700 mb-1 uppercase tracking-wider">Precio Unitario (S/)</label>
+                        <input type="number" step="any" value={modalData.price} onChange={e => setModalData({...modalData, price: parseFloat(e.target.value)||0})} className="w-full px-2 py-1.5 border border-slate-300 rounded-sm focus:bg-[#e8f0fe] focus:border-[#005a9e] outline-none text-xs text-slate-800 font-bold text-right transition-colors"/>
+                      </div>
+                    </div>
+                  </div>
+                  <h3 className="text-[10px] font-bold text-slate-600 uppercase tracking-wider mb-2 border-b border-slate-200 pb-1 pt-2">Cálculos de Producción Diaria</h3>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="border border-slate-300 rounded-sm p-2 flex flex-col justify-center bg-slate-50">
+                      <p className="text-[9px] text-slate-500 uppercase font-bold mb-0.5">Duración</p>
+                      <p className={`text-sm font-bold ${modalDur > 0 ? 'text-slate-800' : 'text-red-600'}`}>{modalDur > 0 ? modalDur : 0} <span className="text-[9px] font-normal text-slate-500">días</span></p>
+                    </div>
+                    <div className="border border-blue-200 rounded-sm p-2 flex flex-col justify-center bg-[#f4f8ff]">
+                      <p className="text-[9px] text-[#005a9e] uppercase font-bold mb-0.5">Producción / Día</p>
+                      <p className="text-sm font-bold text-[#005a9e]">{formatNumber(modalDailyQty)} <span className="text-[9px] font-normal">{editingItem.unit}/día</span></p>
+                    </div>
+                    <div className="border border-slate-300 rounded-sm p-2 flex flex-col justify-center bg-slate-50">
+                      <p className="text-[9px] text-slate-500 uppercase font-bold mb-0.5">Costo / Día</p>
+                      <p className="text-sm font-bold text-slate-800"><span className="text-[10px]">S/</span> {formatCurrency(modalDailyCost)}</p>
+                    </div>
+                  </div>
+                  <div className="flex justify-end space-x-2 pt-4">
+                    <button onClick={() => setEditingItem(null)} className="px-4 py-1.5 rounded-sm text-xs font-bold text-slate-600 bg-[#f0f0f0] border border-slate-300 hover:bg-slate-200 transition-colors">Cancelar</button>
+                    <button onClick={handleSaveAdvanced} className="px-4 py-1.5 rounded-sm text-xs font-bold text-white bg-[#005a9e] hover:bg-[#004a82] transition-colors flex items-center"><CalendarDays size={12} className="mr-1.5"/> Guardar Distribución</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isCalcOpen && (
+            <div className="fixed bottom-6 right-6 w-64 bg-white border border-slate-400 shadow-[0_10px_25px_rgba(0,0,0,0.3)] rounded-sm z-[100] flex flex-col overflow-hidden no-print animate-in slide-in-from-bottom-5">
+              <div className="px-3 py-2 bg-[#1a2233] text-white flex justify-between items-center shadow-sm">
+                <div className="flex items-center space-x-1.5">
+                  <Calculator size={12} className="text-blue-400"/>
+                  <span className="text-[10px] font-bold uppercase tracking-wider">Calculadora</span>
+                </div>
+                <button onClick={() => setIsCalcOpen(false)} className="text-slate-400 hover:text-white transition-colors"><X size={14}/></button>
+              </div>
+              <div className="p-3 bg-[#eef0f3] flex flex-col items-end justify-center min-h-[70px] border-b border-slate-300 shadow-inner">
+                <span className="text-[9px] text-slate-500 font-mono h-[14px] leading-none mb-1">{calcState.equation}</span>
+                <span className={`text-2xl font-black font-mono tracking-tight leading-none break-all ${calcState.display === 'Error' ? 'text-red-600' : 'text-slate-800'}`}>{calcState.display}</span>
+              </div>
+              <div className="grid grid-cols-4 gap-[1px] bg-slate-300 p-[1px]">
+                {['C', '(', ')', '÷', '7', '8', '9', '×', '4', '5', '6', '-', '1', '2', '3', '+', '0', '.', '⌫', '='].map(btn => (
+                  <button key={btn} onClick={() => handleCalcPress(btn)} className={`py-3 text-sm font-bold transition-colors ${['÷', '×', '-', '+', '='].includes(btn) ? 'bg-[#005a9e] text-white hover:bg-[#004a82]' : btn === 'C' || btn === '⌫' ? 'bg-[#d32f2f] text-white hover:bg-[#b71c1c]' : 'bg-white text-slate-800 hover:bg-slate-100'}`}>{btn}</button>
+                ))}
+              </div>
+            </div>
+          )}
+
+        </div>
+      </main>
+    </div>
+  );
+}

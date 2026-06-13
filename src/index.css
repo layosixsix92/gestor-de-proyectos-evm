@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================== */
+/* ARREGLOS PARA DRAG & DROP EN ELECTRON EMPAQUETADO */
+/* ============================================== */
+
+/* Permite arrastrar elementos en la app empaquetada */
+* {
+  -webkit-user-drag: element !important;
+  user-select: text !important;
+}
+
+/* Estilo para elementos arrastrables */
+[draggable="true"] {
+  cursor: grab !important;
+}
+
+[draggable="true"]:active {
+  cursor: grabbing !important;
+}
+
+/* Arregla que los inputs no respondan */
+input, textarea, select, button {
+  pointer-events: auto !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+}
+
+/* Evita que Electron interfiera con el drag */
+.no-drag {
+  -webkit-app-region: no-drag;
+}

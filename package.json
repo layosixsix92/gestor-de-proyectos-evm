@@ -1,0 +1,65 @@
+{
+  "name": "gestor-de-proyectos",
+  "productName": "Gestor de Proyectos",
+  "version": "1.0.0",
+  "description": "Sistema Profesional de Control de Proyectos con Metodología EVM",
+  "author": "Fremiot Studio 3D",
+  "main": "main.js",
+  "homepage": "https://layosixsix92.github.io/gestor-de-proyectos-evm",
+  "scripts": {
+    "predeploy": "npm run build",
+    "deploy": "gh-pages -d dist",
+    "dev": "vite",
+    "electron-dev": "concurrently \"vite\" \"wait-on tcp:5173 && electron .\"",
+    "build": "vite build",
+    "dist": "vite build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.fremiotstudio.gestordeproyectos",
+    "productName": "Gestor de Proyectos",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "main.js"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "createDesktopShortcut": true,
+      "shortcutName": "Gestor de Proyectos"
+    }
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.0.0",
+    "concurrently": "^10.0.1",
+    "cross-env": "^10.1.0",
+    "electron": "^27.3.11",
+    "electron-builder": "^24.13.3",
+    "gh-pages": "^6.3.0",
+    "vite": "^5.0.0",
+    "wait-on": "^9.0.10"
+  },
+  "dependencies": {
+    "@tailwindcss/postcss": "^4.3.0",
+    "autoprefixer": "^10.5.0",
+    "exceljs": "^4.4.0",
+    "gantt-task-react": "^0.3.9",
+    "localforage": "^1.10.0",
+    "lucide-react": "^0.292.0",
+    "postcss": "^8.5.15",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "react-to-print": "^3.3.0",
+    "recharts": "^2.15.4",
+    "tailwindcss": "^3.4.19",
+    "xlsx": "^0.18.5"
+  }
+}
